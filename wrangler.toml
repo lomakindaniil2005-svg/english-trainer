@@ -11,7 +11,3 @@ database_id = "867d2918-3309-4cae-b7af-afc07acb088a"
 APP_NAME = "English Trainer"
 DEFAULT_TIMEZONE = "Europe/Amsterdam"
 
-[assets]
-directory = "./web"
-binding = "ASSETS"
-run_worker_first = true
