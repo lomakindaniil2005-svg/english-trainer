@@ -114,6 +114,16 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization", "access-control-allow-methods": "GET,POST,OPTIONS" } });
     const url = new URL(request.url);
     try {
+      if (url.pathname === "/connect" && request.method === "GET") {
+        return new Response(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Подключение бота</title><body style="font:16px system-ui;max-width:480px;margin:40px auto;padding:20px"><h2>Подключить Telegram-бота</h2><p>Вставь значение TELEGRAM_WEBHOOK_SECRET из Cloudflare. Оно отправится только нашему серверу по HTTPS.</p><form id="f"><input id="s" type="password" autocomplete="off" required placeholder="Webhook secret" style="box-sizing:border-box;width:100%;padding:14px"><button style="margin-top:12px;padding:14px;width:100%">Подключить бота</button></form><pre id="r"></pre><script>document.getElementById('f').onsubmit=async e=>{e.preventDefault();const r=await fetch('/connect',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({secret:document.getElementById('s').value})});const j=await r.json();document.getElementById('r').textContent=j.ok?'Готово! Telegram подключён. Теперь открой бота и отправь /start.':('Ошибка: '+(j.error||'не удалось подключить'));document.getElementById('s').value='';}</script></body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+      }
+      if (url.pathname === "/connect" && request.method === "POST") {
+        const body = await request.json();
+        if (!env.TELEGRAM_WEBHOOK_SECRET || body.secret !== env.TELEGRAM_WEBHOOK_SECRET) return json({ ok: false, error: "Неверный секрет" }, 403);
+        if (!env.TELEGRAM_BOT_TOKEN) return json({ ok: false, error: "Не задан TELEGRAM_BOT_TOKEN" }, 500);
+        const result = await telegram("setWebhook", env.TELEGRAM_BOT_TOKEN, { url: "https://english-trainer.lomakindaniil2005.workers.dev/telegram/webhook", secret_token: env.TELEGRAM_WEBHOOK_SECRET });
+        return json({ ok: true, description: "Webhook зарегистрирован", result });
+      }
       if (url.pathname === "/health") return json({ ok: true, service: "english-trainer" });
       if (STATIC_FILES[url.pathname] || url.pathname === "/") {
         const path = url.pathname === "/" ? "/index.html" : url.pathname;
