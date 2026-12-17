@@ -124,6 +124,24 @@ export default {
         const result = await telegram("setWebhook", env.TELEGRAM_BOT_TOKEN, { url: "https://english-trainer.lomakindaniil2005.workers.dev/telegram/webhook", secret_token: env.TELEGRAM_WEBHOOK_SECRET });
         return json({ ok: true, description: "Webhook зарегистрирован", result });
       }
+
+      if (url.pathname === "/import" && request.method === "GET") return new Response(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Импорт словаря</title><body style="font:16px system-ui;max-width:520px;margin:32px auto;padding:18px"><h2>Импорт словаря English File</h2><p>Выбери CSV-файл словаря, скачанный из чата.</p><input id="s" type="password" placeholder="TELEGRAM_WEBHOOK_SECRET" style="box-sizing:border-box;width:100%;padding:12px;margin:8px 0"><input id="f" type="file" accept=".csv,text/csv" style="width:100%;margin:12px 0"><button id="go" style="padding:14px;width:100%;border:0;border-radius:12px;background:#27994b;color:white;font-weight:700">Загрузить словарь в бота</button><pre id="r" style="white-space:pre-wrap"></pre><script>
+function csv(s){const a=[];let row=[],v='',q=false;for(let i=0;i<s.length;i++){let c=s[i];if(q){if(c=='"'&&s[i+1]=='"'){v+='"';i++;}else if(c=='"')q=false;else v+=c;}else if(c=='"')q=true;else if(c==','){row.push(v);v='';}else if(c=='\\n'){row.push(v);a.push(row);row=[];v='';}else if(c!='\\r')v+=c;}row.push(v);if(row.length>1||row[0])a.push(row);const h=a.shift();return a.map(r=>Object.fromEntries(h.map((k,i)=>[k,r[i]||''])));}
+document.getElementById('go').onclick=async()=>{const o=document.getElementById('r');try{const f=document.getElementById('f').files[0],secret=document.getElementById('s').value;if(!f||!secret){o.textContent='Выбери CSV и введи секрет.';return;}const rows=csv((await f.text()).replace(/^\\uFEFF/,''));o.textContent='Передаю '+rows.length+' записей…';const x=await fetch('/import',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({secret,rows})});const d=await x.json();o.textContent=d.ok?'Импорт завершён. Слов: '+d.vocabulary+'; разделов: '+d.lessons+'. Переводы пока нужно заполнить отдельно.':'Ошибка: '+(d.error||'не удалось импортировать');document.getElementById('s').value='';}catch(e){o.textContent='Ошибка: '+e.message;}};</script></body></html>`,{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+      if (url.pathname === "/import" && request.method === "POST") {
+        const body=await request.json();
+        if(!env.TELEGRAM_WEBHOOK_SECRET||body.secret!==env.TELEGRAM_WEBHOOK_SECRET)return json({ok:false,error:"Неверный секрет"},403);
+        if(!Array.isArray(body.rows)||!body.rows.length||body.rows.length>2000)return json({ok:false,error:"Некорректный файл"},400);
+        const rows=body.rows.filter(r=>typeof r.word==="string"&&r.word.trim()&&/^\\d+$/.test(String(r.unit_number)));
+        if(!rows.length)return json({ok:false,error:"Нет корректных слов"},400);
+        const units=[...new Set(rows.map(r=>Number(r.unit_number)))].sort((a,b)=>a-b);
+        await env.DB.batch(units.map(n=>env.DB.prepare("INSERT OR IGNORE INTO lessons (level,unit_number,title,description,sort_order) VALUES ('Intermediate',?,?,?,?)").bind(n,"English File — File "+n,"Лексика и выражения из словаря English File Intermediate.",n)));
+        for(let i=0;i<rows.length;i+=40){const c=rows.slice(i,i+40);await env.DB.batch(c.map(r=>env.DB.prepare("INSERT OR IGNORE INTO vocabulary (word,translation,transcription,part_of_speech,example_sentence,example_translation,level,unit_number,source) VALUES (?,?,?,?,?,?,?,?,?)").bind(r.word.trim(),r.translation||"",r.transcription||null,r.part_of_speech||null,r.example_sentence||null,r.example_translation||null,"Intermediate",Number(r.unit_number),r.source||"English File 4th Edition Intermediate Wordlist")));}
+        for(let i=0;i<rows.length;i+=40){const c=rows.slice(i,i+40);await env.DB.batch(c.map((r,j)=>env.DB.prepare("INSERT OR IGNORE INTO lesson_words (lesson_id,vocabulary_id,sort_order) SELECT l.id,v.id,? FROM lessons l JOIN vocabulary v ON v.word=? AND v.level='Intermediate' WHERE l.level='Intermediate' AND l.unit_number=?").bind(i+j,r.word.trim(),Number(r.unit_number))));}
+        const count=await env.DB.prepare("SELECT COUNT(*) AS n FROM vocabulary WHERE source LIKE 'English File 4th Edition Intermediate Wordlist%'").first();
+        const lessons=await env.DB.prepare("SELECT COUNT(*) AS n FROM lessons WHERE level='Intermediate' AND title LIKE 'English File — File %'").first();
+        return json({ok:true,vocabulary:count?.n||0,lessons:lessons?.n||0,received:rows.length});
+      }
       if (url.pathname === "/health") return json({ ok: true, service: "english-trainer" });
       if (STATIC_FILES[url.pathname] || url.pathname === "/") {
         const path = url.pathname === "/" ? "/index.html" : url.pathname;
