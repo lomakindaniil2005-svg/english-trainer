@@ -115,6 +115,7 @@ export default {
       if (url.pathname === "/health") return json({ ok: true, service: "english-trainer" });
       if (url.pathname === "/telegram/webhook" && request.method === "POST") return await handleWebhook(request, env);
       if (url.pathname.startsWith("/api/")) return await api(request, env);
+      if (env.ASSETS) return env.ASSETS.fetch(request);
       return json({ service: "English Trainer API", status: "ready" });
     } catch (error) {
       return json({ error: "Internal error", detail: error.message }, 500);
