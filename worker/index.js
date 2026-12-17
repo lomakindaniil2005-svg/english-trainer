@@ -132,7 +132,7 @@ document.getElementById('go').onclick=async()=>{const o=document.getElementById(
         const body=await request.json();
         if(!env.TELEGRAM_WEBHOOK_SECRET||body.secret!==env.TELEGRAM_WEBHOOK_SECRET)return json({ok:false,error:"Неверный секрет"},403);
         if(!Array.isArray(body.rows)||!body.rows.length||body.rows.length>2000)return json({ok:false,error:"Некорректный файл"},400);
-        const rows=body.rows.filter(r=>typeof r.word==="string"&&r.word.trim()&&/^\\d+$/.test(String(r.unit_number)));
+        const rows=body.rows.filter(r=>typeof r.word==="string"&&r.word.trim()&&/^\d+$/.test(String(r.unit_number)));
         if(!rows.length)return json({ok:false,error:"Нет корректных слов"},400);
         const units=[...new Set(rows.map(r=>Number(r.unit_number)))].sort((a,b)=>a-b);
         await env.DB.batch(units.map(n=>env.DB.prepare("INSERT OR IGNORE INTO lessons (level,unit_number,title,description,sort_order) VALUES ('Intermediate',?,?,?,?)").bind(n,"English File — File "+n,"Лексика и выражения из словаря English File Intermediate.",n)));
