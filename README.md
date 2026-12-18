@@ -25,6 +25,7 @@ npx wrangler deploy
 Set secrets with `wrangler secret put`:
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_WEBHOOK_SECRET`
+- `TELEGRAM_BOT_USERNAME` (optional)
 - `AZURE_SPEECH_KEY` — Azure AI Speech resource key
 
 Set Worker variables:
