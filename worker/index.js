@@ -388,8 +388,9 @@ async function api(request, env) {
     return json({ok:true,level,score,message:"Предварительный уровень определён по словарной диагностике. По мере занятий он будет уточняться."});
   }
   if (request.method === "GET" && url.pathname === "/api/path") {
-    const startOrder=({A1:1,A2:2,B1:3,B2:4,Intermediate:4})[user.current_level]||1;
-    const sectionRows=await env.DB.prepare("SELECT id,title,cefr_level,sort_order FROM course_sections WHERE sort_order>=? ORDER BY sort_order").bind(startOrder).all();
+    const startOrder=({A1:1,A2:2,B1:3,Intermediate:4,"B1-B2":4,B2:5})[user.current_level]||1;
+    const levelOrder="CASE cefr_level WHEN 'A1' THEN 1 WHEN 'A2' THEN 2 WHEN 'B1' THEN 3 WHEN 'B1-B2' THEN 4 WHEN 'B2' THEN 5 ELSE 99 END";
+    const sectionRows=await env.DB.prepare("SELECT id,title,cefr_level,sort_order FROM course_sections WHERE "+levelOrder+">=? ORDER BY "+levelOrder).bind(startOrder).all();
     const sections=[];let previousSectionCompleted=true;
     for(const section of sectionRows.results||[]){
       const rows=await env.DB.prepare("SELECT l.id,l.level,l.unit_number,l.title,l.description,COUNT(DISTINCT lw.vocabulary_id) word_count,COUNT(DISTINCT lgt.grammar_topic_id) grammar_count FROM course_steps cs JOIN lessons l ON l.id=cs.lesson_id LEFT JOIN lesson_words lw ON lw.lesson_id=l.id LEFT JOIN lesson_grammar_topics lgt ON lgt.lesson_id=l.id WHERE cs.section_id=? GROUP BY l.id ORDER BY l.sort_order,l.unit_number").bind(section.id).all();
