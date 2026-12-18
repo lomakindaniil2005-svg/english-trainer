@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS telegram_review_sessions (
   options_json TEXT NOT NULL,
   user_answer TEXT,
   is_correct INTEGER,
-  answered INTEGER NOT NULL DEFAULT 0,
+  answered INTEGER NOT NULL DEFAULT 0 CHECK (answered IN (0, 1)),
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   answered_at TEXT
 );
