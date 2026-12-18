@@ -139,7 +139,8 @@ async function assessPronunciation(env, audio, referenceText) {
       "Ocp-Apim-Subscription-Key": config.key,
       "Content-Type": "audio/ogg; codecs=opus",
       "Accept": "application/json",
-      "Pronunciation-Assessment": encodeBase64(JSON.stringify(assessment))
+      "Pronunciation-Assessment": encodeBase64(JSON.stringify(assessment)),
+      "EnableProsodyAssessment": "True"
     },
     body: audio
   });
