@@ -1,46 +1,116 @@
-// HLR-inspired scheduling baseline. Deliberately not described as trained HLR.
+// HLR-inspired scheduling baseline. This is an interpretable heuristic,
+// not a trained Half-Life Regression model.
 const MIN_HALF_LIFE_HOURS = 0.25;
 const MAX_HALF_LIFE_HOURS = 4320;
 const TARGET_RECALL = 0.75;
+const MIN_RETRY_HOURS = 1 / 6;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
+}
+
+function parseSqliteTimestamp(value) {
+  if (!value) return NaN;
+  const text = String(value);
+  return Date.parse(text.includes("T") ? text : text.replace(" ", "T") + "Z");
+}
+
+/**
+ * Calculate one memory update without database side effects.
+ * Recall immediately before the answer controls how much a successful
+ * answer may grow the half-life: massed repetitions have diminishing value.
+ */
+export function calculateMemoryUpdate({
+  prior = null,
+  nowMs = Date.now(),
+  isCorrect,
+  responseMs = null,
+  hintUsed = false
+}) {
+  const priorMs = parseSqliteTimestamp(prior?.last_practiced_at);
+  const elapsedHours = Number.isFinite(priorMs)
+    ? Math.max(0, (nowMs - priorMs) / 3600000)
+    : 0;
+  const oldHalfLife = clamp(
+    Number(prior?.half_life_hours || 24),
+    MIN_HALF_LIFE_HOURS,
+    MAX_HALF_LIFE_HOURS
+  );
+  const recallBefore = prior
+    ? clamp(Math.pow(2, -elapsedHours / oldHalfLife), 0, 1)
+    : 1;
+
+  const latency = Number.isFinite(Number(responseMs)) && Number(responseMs) > 0
+    ? clamp(Number(responseMs), 250, 180000)
+    : null;
+
+  let nextHalfLife;
+  let intervalHours;
+  if (isCorrect) {
+    const speedFactor = latency === null
+      ? 0.72
+      : clamp(1.15 - latency / 60000, 0.35, 1.1);
+    const quality = (hintUsed ? 0.68 : 1) * speedFactor;
+
+    // At near-perfect recall, a massed repetition earns only 15% of
+    // the normal interval-growth reward. At/below target recall it earns full.
+    const spacing = prior
+      ? clamp((1 - recallBefore) / (1 - TARGET_RECALL), 0.15, 1)
+      : 1;
+    const growth = 1 + (1.2 + 0.95 * quality - 1) * spacing;
+    nextHalfLife = clamp(
+      oldHalfLife * growth,
+      MIN_HALF_LIFE_HOURS,
+      MAX_HALF_LIFE_HOURS
+    );
+    intervalHours = clamp(
+      -Math.log2(TARGET_RECALL) * nextHalfLife,
+      0.25,
+      720
+    );
+    if (hintUsed) intervalHours = Math.max(0.25, intervalHours * 0.7);
+  } else {
+    nextHalfLife = clamp(
+      oldHalfLife * 0.35,
+      MIN_HALF_LIFE_HOURS,
+      MAX_HALF_LIFE_HOURS
+    );
+    intervalHours = MIN_RETRY_HOURS;
+  }
+
+  const estimatedRecall = clamp(
+    Math.pow(2, -intervalHours / nextHalfLife),
+    0,
+    1
+  );
+
+  return {
+    recallBefore: Number(recallBefore.toFixed(4)),
+    nextHalfLife,
+    intervalHours,
+    estimatedRecall: Number(estimatedRecall.toFixed(4)),
+    latency
+  };
 }
 
 export async function recordLearningAttempt(db, {
   userId, skillKey, isCorrect, responseMs = null, hintUsed = false
 }) {
   if (!userId || !skillKey) return null;
+
   const prior = await db.prepare(
     "SELECT * FROM user_skill_memory WHERE user_id=? AND skill_key=?"
   ).bind(userId, skillKey).first();
 
   const nowMs = Date.now();
-  const priorMs = prior?.last_practiced_at
-    ? Date.parse(String(prior.last_practiced_at).replace(" ", "T") + "Z")
-    : NaN;
-  const elapsedHours = Number.isFinite(priorMs)
-    ? Math.max(0, (nowMs - priorMs) / 3600000)
-    : 0;
-  const oldHalfLife = clamp(Number(prior?.half_life_hours || 24), MIN_HALF_LIFE_HOURS, MAX_HALF_LIFE_HOURS);
-  const recallBefore = prior ? Math.pow(2, -elapsedHours / oldHalfLife) : 1;
-
-  const latency = Number.isFinite(Number(responseMs)) && Number(responseMs) > 0
-    ? clamp(Number(responseMs), 250, 180000)
-    : null;
-  let nextHalfLife;
-  let intervalHours;
-  if (isCorrect) {
-    const speedFactor = latency === null ? 0.72 : clamp(1.15 - latency / 60000, 0.35, 1.1);
-    const quality = (hintUsed ? 0.68 : 1) * speedFactor;
-    const growth = 1.2 + 0.95 * quality;
-    nextHalfLife = clamp(oldHalfLife * growth, MIN_HALF_LIFE_HOURS, MAX_HALF_LIFE_HOURS);
-    intervalHours = clamp(-Math.log2(TARGET_RECALL) * nextHalfLife, 0.25, 720);
-    if (hintUsed) intervalHours = Math.max(0.25, intervalHours * 0.7);
-  } else {
-    nextHalfLife = clamp(oldHalfLife * 0.35, MIN_HALF_LIFE_HOURS, MAX_HALF_LIFE_HOURS);
-    intervalHours = 1 / 6;
-  }
+  const update = calculateMemoryUpdate({
+    prior,
+    nowMs,
+    isCorrect,
+    responseMs,
+    hintUsed
+  });
+  const { nextHalfLife, intervalHours, estimatedRecall, latency, recallBefore } = update;
 
   const wordMatch = /^word:(\d+)$/.exec(skillKey);
   if (wordMatch) {
@@ -53,7 +123,7 @@ export async function recordLearningAttempt(db, {
     INSERT INTO user_skill_memory
       (user_id,skill_key,half_life_hours,attempts,correct,wrong,last_practiced_at,
        next_review_at,last_response_ms,last_hint_used,estimated_recall,updated_at)
-    VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP,datetime('now','+'||?||' hours'),?,?,1,CURRENT_TIMESTAMP)
+    VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP,datetime('now','+'||?||' hours'),?,?,?,CURRENT_TIMESTAMP)
     ON CONFLICT(user_id,skill_key) DO UPDATE SET
       half_life_hours=excluded.half_life_hours,
       attempts=user_skill_memory.attempts+1,
@@ -63,21 +133,21 @@ export async function recordLearningAttempt(db, {
       next_review_at=excluded.next_review_at,
       last_response_ms=excluded.last_response_ms,
       last_hint_used=excluded.last_hint_used,
-      estimated_recall=1,
+      estimated_recall=excluded.estimated_recall,
       updated_at=CURRENT_TIMESTAMP
   `).bind(
     userId, skillKey, nextHalfLife, 1, isCorrect ? 1 : 0, isCorrect ? 0 : 1,
-    intervalHours, latency, hintUsed ? 1 : 0
+    intervalHours, latency, hintUsed ? 1 : 0, estimatedRecall
   ).run();
 
   return {
-    recall_before: Number(recallBefore.toFixed(3)),
+    recall_before: recallBefore,
+    estimated_recall: estimatedRecall,
     half_life_hours: Number(nextHalfLife.toFixed(2)),
     interval_hours: Number(intervalHours.toFixed(2)),
     next_review_at: new Date(nowMs + intervalHours * 3600000).toISOString()
   };
 }
-
 
 // Interpretable Rasch-style IRT-lite baseline. Item difficulty is shared;
 // learner ability remains per-user in user_skill_state.
