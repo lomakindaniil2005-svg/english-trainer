@@ -25,7 +25,14 @@ npx wrangler deploy
 Set secrets with `wrangler secret put`:
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_WEBHOOK_SECRET`
-- `TELEGRAM_BOT_USERNAME` (optional)
+- `AZURE_SPEECH_KEY` — Azure AI Speech resource key
+
+Set Worker variables:
+- `AZURE_SPEECH_REGION` — resource region, for example `westeurope`
+- `AZURE_SPEECH_LOCALE` — defaults to `en-GB`
+- `AZURE_SPEECH_VOICE` — defaults to `en-GB-SoniaNeural`
+
+Telegram voice notes are synthesized as OGG/OPUS and sent with `sendVoice`. Incoming voice notes are assessed against the target word using Azure Speech Pronunciation Assessment; the app stores the score breakdown and word/phoneme feedback. No R2 bucket is required.
 
 Set the D1 database ID in `wrangler.toml` before deployment.
 
