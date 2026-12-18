@@ -148,6 +148,37 @@ async function api(request, env) {
       WHERE l.level='Intermediate' AND l.unit_number=? ORDER BY lw.sort_order,v.word`).bind(unit).all();
     return json({ unit, words: rows.results || [] });
   }
+  if (request.method === "GET" && url.pathname === "/api/path") {
+    const rows=await env.DB.prepare("SELECT l.id,l.level,l.unit_number,l.title,l.description,COUNT(lw.vocabulary_id) word_count FROM lessons l LEFT JOIN lesson_words lw ON lw.lesson_id=l.id GROUP BY l.id ORDER BY l.sort_order,l.unit_number").all();
+    const steps=[];
+    for(const l of rows.results||[]){const done=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_tests WHERE lesson_id=? AND user_id=? AND passed=1").bind(l.id,user.id).first();const learned=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_words lw JOIN user_word_progress p ON p.vocabulary_id=lw.vocabulary_id AND p.user_id=? AND p.status='learned' WHERE lw.lesson_id=?").bind(user.id,l.id).first();steps.push({id:l.id,unit_number:l.unit_number,title:l.title,word_count:l.word_count,learned:learned?.n||0,completed:(done?.n||0)>0,unlocked:steps.length===0||steps[steps.length-1].completed});}
+    return json({sections:[{level:"Intermediate",title:"English File — практический курс",steps}]});
+  }
+  if(request.method==="POST"&&url.pathname==="/api/session/start"){
+    const b=await request.json(),lid=Number(b.lesson_id),lesson=await env.DB.prepare("SELECT id,level,unit_number,title FROM lessons WHERE id=?").bind(lid).first();if(!lesson)return json({error:"Lesson not found"},404);
+    const rows=await env.DB.prepare("SELECT v.id,v.word,v.translation,v.example_sentence FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=? WHERE lw.lesson_id=? ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at<=datetime('now') THEN 0 ELSE 1 END,COALESCE(p.repetitions,0),RANDOM() LIMIT 12").bind(user.id,lid).all();
+    if(!rows.results?.length)return json({error:"No words in this lesson"},400);
+    const sid=crypto.randomUUID(),types=["recognize","word_bank","translate","cloze"];await env.DB.prepare("INSERT INTO lesson_sessions(id,user_id,lesson_id,step_type,total_questions) VALUES(?,?,?,'core',?)").bind(sid,user.id,lid,rows.results.length).run();
+    const translations=rows.results.map(x=>x.translation);
+    const qs=rows.results.map((w,i)=>{const type=types[i%4],prompt=type==="recognize"?"Выбери перевод слова: "+w.word:type==="word_bank"?"Собери английское слово по переводу: "+w.translation:type==="cloze"&&w.example_sentence?"Вставь пропущенное слово: "+w.example_sentence.replace(new RegExp(w.word.replace(/[.*+?^${}()|[\]\\]/g,"\\  if (request.method === "POST" && url.pathname === "/api/word-progress") {"),"i"),"_____"):"Переведи на английский: "+w.translation;const options=type==="recognize"?[w.translation,...translations.filter(x=>x!==w.translation).sort(()=>Math.random()-.5).slice(0,3)].sort(()=>Math.random()-.5):null;return {id:w.id,type,prompt,answer:w.word,options,example:w.example_sentence};});
+    await env.DB.batch(qs.map((q,i)=>env.DB.prepare("INSERT INTO lesson_session_items(session_id,vocabulary_id,exercise_type,prompt,expected_answer,options_json,position) VALUES(?,?,?,?,?,?,?)").bind(sid,q.id,q.type,q.prompt,q.answer,q.options?JSON.stringify(q.options):null,i)));
+    return json({session_id:sid,lesson,questions:qs.map((q,i)=>({position:i+1,type:q.type,prompt:q.prompt,options:q.options,example:q.example}))});
+  }
+  if(request.method==="POST"&&url.pathname==="/api/session/answer"){
+    const b=await request.json(),sid=String(b.session_id||""),pos=Number(b.position),answer=String(b.answer||"").trim(),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);
+    const it=await env.DB.prepare("SELECT * FROM lesson_session_items WHERE session_id=? AND position=? AND answered=0").bind(sid,pos-1).first();if(!it)return json({error:"Question unavailable"},400);
+    const norm=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," "),ok=norm(answer)===norm(it.expected_answer);
+    await env.DB.prepare("UPDATE lesson_session_items SET answered=1,is_correct=?,user_answer=? WHERE id=?").bind(ok?1:0,answer,it.id).run();
+    if(!ok){const m=JSON.parse(s.mistakes_json||"[]");m.push({vocabulary_id:it.vocabulary_id});await env.DB.prepare("UPDATE lesson_sessions SET mistakes_json=? WHERE id=?").bind(JSON.stringify(m),sid).run();}
+    await env.DB.prepare("UPDATE lesson_sessions SET correct_answers=correct_answers+? WHERE id=?").bind(ok?1:0,sid).run();
+    const w=await env.DB.prepare("SELECT translation,example_sentence FROM vocabulary WHERE id=?").bind(it.vocabulary_id).first();return json({correct:ok,expected:it.expected_answer,translation:w?.translation,example:w?.example_sentence,feedback:ok?"Верно!":"Ошибка — вернёмся к этому заданию в конце урока."});
+  }
+  if(request.method==="POST"&&url.pathname==="/api/session/complete"){
+    const b=await request.json(),sid=String(b.session_id||""),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);
+    const left=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND answered=0").bind(sid).first();if(left?.n)return json({error:"Answer every question first"},400);
+    const wrong=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND is_correct=0").bind(sid).first();if(wrong?.n)return json({ok:false,retry:wrong.n,score:s.correct_answers,total:s.total_questions,message:"Повтори ошибки, затем заверши урок."});
+    const passed=s.correct_answers>=Math.ceil(s.total_questions*.75),xp=passed?20:5;await env.DB.prepare("UPDATE lesson_sessions SET status='completed',completed_at=CURRENT_TIMESTAMP WHERE id=?").bind(sid).run();await env.DB.prepare("INSERT INTO lesson_tests(lesson_id,user_id,score,total_questions,passed) VALUES(?,?,?,?,?)").bind(s.lesson_id,user.id,s.correct_answers,s.total_questions,passed?1:0).run();await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'lesson_completed',?,?)").bind(user.id,xp,JSON.stringify({lesson_id:s.lesson_id,score:s.correct_answers,total:s.total_questions})).run();return json({ok:true,passed,score:s.correct_answers,total:s.total_questions,xp});
+  }
   if (request.method === "POST" && url.pathname === "/api/word-progress") {
     const body = await request.json();
     const wordId = Number(body.vocabulary_id);
