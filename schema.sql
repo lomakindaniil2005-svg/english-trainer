@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS user_word_progress (
   correct_streak INTEGER NOT NULL DEFAULT 0,
   next_review_at TEXT,
   last_reviewed_at TEXT,
+  fsrs_state_json TEXT,
+  scheduler_version TEXT NOT NULL DEFAULT 'legacy-v1',
   PRIMARY KEY(user_id, vocabulary_id)
 );
 CREATE TABLE IF NOT EXISTS lessons (
@@ -111,3 +113,5 @@ CREATE INDEX IF NOT EXISTS idx_vocabulary_level_unit ON vocabulary(level, unit_n
 CREATE INDEX IF NOT EXISTS idx_progress_review ON user_word_progress(user_id, next_review_at);
 CREATE INDEX IF NOT EXISTS idx_daily_assignments_date ON daily_assignments(assignment_date);
 CREATE INDEX IF NOT EXISTS idx_activity_user_created ON user_activity(user_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_user_word_progress_user_due ON user_word_progress(user_id, next_review_at);
