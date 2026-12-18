@@ -240,7 +240,7 @@ async function api(request, env) {
       await env.DB.prepare("UPDATE user_hearts SET hearts=MAX(0,hearts-1),updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
     }
     await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) VALUES(?,?,?,?)").bind(user.id,String(it.id),"word:"+it.vocabulary_id,ok?1:0).run();
-    await env.DB.prepare("INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at) VALUES(?,?,?,1,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id,skill_key) DO UPDATE SET strength=MAX(0.05,MIN(0.99,user_skill_state.strength*0.8+?*0.2)),attempts=user_skill_state.attempts+1,correct=user_skill_state.correct+?,updated_at=CURRENT_TIMESTAMP").bind(user.id,String(s.lesson_id)+':'+it.exercise_type,ok?0.8:0.2,ok?1:0,ok?1:0.2,ok?1:0).run();
+    await env.DB.prepare("INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at) VALUES(?,?,?,1,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id,skill_key) DO UPDATE SET strength=MAX(0.05,MIN(0.99,user_skill_state.strength*0.8+?*0.2)),attempts=user_skill_state.attempts+1,correct=user_skill_state.correct+?,updated_at=CURRENT_TIMESTAMP").bind(user.id,"word:"+it.vocabulary_id,ok?0.8:0.2,ok?1:0,ok?1:0.2,ok?1:0).run();
     const hearts=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
     return json({correct:ok,expected:it.expected_answer,translation:w?.translation,example:w?.example_sentence,hearts:hearts?.hearts??5,feedback:ok?"Верно!":"Ошибка — это слово вернётся в повторение."});
   }
