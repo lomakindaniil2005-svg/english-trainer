@@ -142,7 +142,8 @@ export async function startVoiceSession(env, chatId, user) {
       ON CONFLICT(user_id) DO UPDATE SET chat_id=excluded.chat_id,vocabulary_id=excluded.vocabulary_id,status='pending',attempt_count=0,updated_at=CURRENT_TIMESTAMP`)
       .bind(user.id,String(chatId),target.id).run();
     await sendMessage(env, chatId, `🎧 <b>Слово для тренировки:</b> ${escapeHtml(target.word)}\n\nПослушай образец и отправь мне голосовое сообщение, произнеся это слово. Я оценю точность звуков, а не только распознанный текст.`);
-    if (azureReady) await sendVoice(env, chatId, target.word);\n    else await sendMessage(env, chatId, "🔊 Образец: " + escapeHtml(target.word) + "\\nПока можно прослушать образец в приложении через кнопку «Прослушать».");
+    if (azureReady) await sendVoice(env, chatId, target.word);
+    else await sendMessage(env, chatId, "🔊 Образец: " + escapeHtml(target.word) + "\nПока можно прослушать образец в приложении через кнопку «Прослушать».");
   } catch (error) {
     await sendMessage(env, chatId, `⚠️ Не удалось запустить голосовую практику. ${escapeHtml(error.message || "Попробуй позже.")}`);
   }
@@ -237,7 +238,7 @@ export async function processVoiceReply(env, message, user) {
         escapeHtml(feedback),
         "",
         "Важно: Whisper распознаёт речь, но не измеряет точность отдельных фонем, акцент или интонацию."
-      ].join("\\n"));
+      ].join("\n"));
       return;
     }
     const assessed = await assessPronunciation(env, audio, session.word);
