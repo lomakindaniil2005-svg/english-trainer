@@ -93,8 +93,10 @@ async function handleWebhook(request, env) {
       const body=rows.results.map((v,i)=>`${i+1}. <b>${v.word}</b> — ${v.translation}${v.transcription ? " ["+v.transcription+"]" : ""}${v.example_sentence ? "\n<i>"+v.example_sentence+"</i>" : ""}`).join("\n\n");
       await sendMessage(env,message.chat.id,"📚 Твоя подборка слов:\n\n"+body+"\n\nПовторяй вслух и отмечай прогресс в приложении.");
     }
+  } else if (text.startsWith("/help")) {
+    await sendMessage(env, message.chat.id, "<b>Lera English — команды</b>\n/start — открыть главное меню\n/study — ежедневные слова\n/goal 10 — изменить дневную цель (3–100)\n/progress — статистика и опыт\n/lessons — учебные блоки\n/grammar — грамматические темы\n\nДля уроков, произношения, тестов и рейтинга открой Mini App кнопкой ниже.", env.PUBLIC_APP_URL ? {inline_keyboard:[[{text:"Открыть Lera English",web_app:{url:env.PUBLIC_APP_URL}}]]} : undefined);
   } else {
-    await sendMessage(env, message.chat.id, "Команды: /start, /study, /lessons, /grammar, /goal 10, /progress.");
+    await sendMessage(env, message.chat.id, "Не нашёл такую команду. Напиши /help — покажу возможности Lera English.");
   }
   return json({ ok: true });
 }
