@@ -241,3 +241,17 @@ Live D1 was inspected read-only: `user_word_progress` currently has 40 rows (5 w
 ### Interface coverage boundary
 
 The current FSRS scheduling integration is called by the Mini App lesson-session answer endpoint. The native Telegram `/study` command still sends a daily word list and does not yet create graded recall events; Telegram voice replies are pronunciation attempts, not vocabulary-recall grades. The shared scheduler module is ready to be called from those flows, but native Telegram review-session integration is a separate follow-up and must be completed before claiming identical adaptive lesson behavior in both interfaces.
+
+## Telegram integration update — 2026-12-18
+
+The Telegram `/study` path now uses the same FSRS scheduler as Mini App lesson answers.
+
+- `/study` selects an overdue review first, then an unseen/new vocabulary item, subject to the daily target.
+- Each Telegram prompt is a four-option meaning-recall task (fewer options only if the vocabulary pool is small).
+- Session and answer options are persisted in `telegram_review_sessions`; callback payloads contain only a session UUID and option index.
+- A conditional update claims each answer once, preventing duplicate callback delivery from changing progress twice.
+- Answers update `user_word_progress` with the shared FSRS card state/version and also write `user_exercise_events` and `user_skill_state`.
+- Correct answers award XP and update the daily word log/assignment and streak; incorrect answers reduce hearts and are scheduled for earlier review.
+- Voice pronunciation assessment remains separate and does not advance vocabulary FSRS state by itself.
+
+The additive migration `20261218_telegram_review_sessions.sql` is committed, and `schema.sql` includes the table for fresh databases. The migration has not been applied to any live database. Automated tests cover answer normalization/options; full staging D1 + Telegram end-to-end testing remains a release gate. The Mini App's rich lesson flow and Telegram's concise multiple-choice flow intentionally differ in UI while sharing learner memory state and scheduling.
