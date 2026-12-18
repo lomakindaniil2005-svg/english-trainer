@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recordLearningAttempt } from "../learning.js";
+import { recordLearningAttempt, rankAdaptiveItems, updateIrtLite } from "../learning.js";
 
 function fakeDb(prior = null) {
   const calls = [];
@@ -47,4 +47,63 @@ test("an incorrect answer sharply shortens the interval", async () => {
   assert.equal(result.half_life_hours, 16.8);
   assert.ok(result.interval_hours <= 0.171);
   assert.equal(db.calls[0].values[1], "grammar:7");
+});
+
+
+test("IRT-lite raises learner ability and lowers item difficulty after success", async () => {
+  const calls = [];
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            sql, values,
+            first: async () => sql.includes("user_skill_state")
+              ? { strength: 0.5 }
+              : { difficulty: 0 }
+          };
+        }
+      };
+    },
+    async batch(statements) { calls.push(...statements); return [{}, {}]; }
+  };
+  const result = await updateIrtLite(db, {
+    userId: "test-user", skillKey: "grammar:7", isCorrect: true
+  });
+  assert.equal(result.probability, 0.5);
+  assert.ok(result.ability > 0);
+  assert.ok(result.difficulty < 0);
+  assert.equal(calls.length, 2);
+});
+
+test("IRT-lite lowers learner ability and raises item difficulty after an error", async () => {
+  const db = {
+    prepare(sql) {
+      return {
+        bind(...values) {
+          return {
+            sql, values,
+            first: async () => sql.includes("user_skill_state")
+              ? { strength: 0.5 }
+              : { difficulty: 0 }
+          };
+        }
+      };
+    },
+    async batch() { return [{}, {}]; }
+  };
+  const result = await updateIrtLite(db, {
+    userId: "test-user", skillKey: "word:42", isCorrect: false
+  });
+  assert.ok(result.ability < 0);
+  assert.ok(result.difficulty > 0);
+});
+
+test("adaptive ranking prioritizes due skills and then the target success zone", () => {
+  const ranked = rankAdaptiveItems([
+    { id: "easy", skill_strength: 0.5, difficulty: -2, is_due: 0 },
+    { id: "target", skill_strength: 0.5, difficulty: -1.27, is_due: 0 },
+    { id: "due", skill_strength: 0.5, difficulty: 3, is_due: 1 }
+  ]);
+  assert.deepEqual(ranked.map(item => item.id), ["due", "target", "easy"]);
 });
