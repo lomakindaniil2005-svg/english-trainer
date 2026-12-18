@@ -236,3 +236,8 @@ Not yet done:
 - No production deployment has occurred.
 
 Live D1 was inspected read-only: `user_word_progress` currently has 40 rows (5 with a scheduled review), `user_exercise_events` has 5 rows, and `user_skill_state` has 5 rows / 5 attempts. The additive migration adds only two nullable/defaulted scheduler metadata columns and a due index; it does not delete or rewrite learner progress.
+
+
+### Interface coverage boundary
+
+The current FSRS scheduling integration is called by the Mini App lesson-session answer endpoint. The native Telegram `/study` command still sends a daily word list and does not yet create graded recall events; Telegram voice replies are pronunciation attempts, not vocabulary-recall grades. The shared scheduler module is ready to be called from those flows, but native Telegram review-session integration is a separate follow-up and must be completed before claiming identical adaptive lesson behavior in both interfaces.
