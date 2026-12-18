@@ -117,28 +117,30 @@ export async function updateIrtLite(db, { userId, skillKey, isCorrect }) {
   const probability = logistic(theta - difficulty);
   const observed = isCorrect ? 1 : 0;
   const nextTheta = clampIrt(theta + 0.15 * (observed - probability));
-  const nextDifficulty = clampIrt(difficulty + 0.05 * (probability - observed));
+  const difficultyDelta = 0.05 * (probability - observed);
+  const nextDifficulty = clampIrt(difficulty + difficultyDelta);
   const nextStrength = logistic(nextTheta);
+  const strengthDelta = nextStrength - Number(learner?.strength ?? 0.5);
 
   await db.batch([
     db.prepare(`
       INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at)
       VALUES(?,?,?,1,?,CURRENT_TIMESTAMP)
       ON CONFLICT(user_id,skill_key) DO UPDATE SET
-        strength=excluded.strength,
+        strength=MAX(0.05,MIN(0.99,user_skill_state.strength+?)),
         attempts=user_skill_state.attempts+1,
         correct=user_skill_state.correct+excluded.correct,
         updated_at=CURRENT_TIMESTAMP
-    `).bind(userId, skillKey, nextStrength, observed),
+    `).bind(userId, skillKey, nextStrength, observed, strengthDelta),
     db.prepare(`
       INSERT INTO skill_difficulty(skill_key,difficulty,attempts,correct,updated_at)
       VALUES(?,?,1,?,CURRENT_TIMESTAMP)
       ON CONFLICT(skill_key) DO UPDATE SET
-        difficulty=excluded.difficulty,
+        difficulty=MAX(-3,MIN(3,skill_difficulty.difficulty+?)),
         attempts=skill_difficulty.attempts+1,
         correct=skill_difficulty.correct+excluded.correct,
         updated_at=CURRENT_TIMESTAMP
-    `).bind(skillKey, nextDifficulty, observed)
+    `).bind(skillKey, nextDifficulty, observed, difficultyDelta)
   ]);
 
   return {
