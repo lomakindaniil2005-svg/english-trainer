@@ -54,12 +54,20 @@ async function sendMessage(env, chatId, text, replyMarkup) {
 async function handleWebhook(request, env) {
   if (env.TELEGRAM_WEBHOOK_SECRET && request.headers.get("x-telegram-bot-api-secret-token") !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Unauthorized" }, 401);
   const update = await request.json();
-  const message = update.message;
+  const callback = update.callback_query;
+  if (callback?.id) await telegram("answerCallbackQuery", env.TELEGRAM_BOT_TOKEN, { callback_query_id: callback.id });
+  const callbackCommands = { study:"/study", progress:"/progress", lessons:"/lessons", grammar:"/grammar", goal15:"/goal 15", help:"/help" };
+  const message = update.message || (callback ? { ...callback.message, from: callback.from, text: callbackCommands[callback.data] || "/help" } : null);
   if (!message?.from || !message.chat?.id) return json({ ok: true });
   const user = await ensureUser(env.DB, message.from);
   const text = (message.text || "").trim();
   if (text.startsWith("/start")) {
-    const keyboard = { keyboard: [[{ text: "/study" }, { text: "/progress" }], [{ text: "/lessons" }, { text: "/grammar" }], [{ text: "/goal 15" }, { text: "/help" }]], resize_keyboard: true, is_persistent: true, input_field_placeholder: "Выбери команду бота" };
+    const keyboard = { inline_keyboard: [
+      [{ text: "📱 Открыть приложение", web_app: { url: env.PUBLIC_APP_URL } }],
+      [{ text: "📚 Начать занятие", callback_data: "study" }, { text: "📊 Мой прогресс", callback_data: "progress" }],
+      [{ text: "🧭 Учебные блоки", callback_data: "lessons" }, { text: "📘 Грамматика", callback_data: "grammar" }],
+      [{ text: "🎯 Цель: 15 слов", callback_data: "goal15" }, { text: "❓ Помощь", callback_data: "help" }]
+    ] };
     await telegram("setMyCommands", env.TELEGRAM_BOT_TOKEN, { commands: [{command:"start",description:"Открыть Lera English"},{command:"study",description:"Начать ежедневное занятие"},{command:"goal",description:"Изменить дневную цель"},{command:"progress",description:"Посмотреть мой прогресс"},{command:"lessons",description:"Открыть учебные блоки"},{command:"grammar",description:"Темы и правила грамматики"},{command:"help",description:"Все команды и помощь"}] });
     await telegram("setMyDescription", env.TELEGRAM_BOT_TOKEN, { description:"Lera English — твой личный тренажёр английского. Учись каждый день: слова, грамматика, произношение, тесты, уровни и соревнование с другими участниками. Выбери свою цель и двигайся к свободному английскому небольшими шагами." });
     await telegram("setMyShortDescription", env.TELEGRAM_BOT_TOKEN, { short_description:"Английский каждый день: слова, произношение, грамматика и личный прогресс." });
@@ -75,13 +83,7 @@ async function handleWebhook(request, env) {
 
 Начни с определения уровня или сразу открой свой учебный путь.
 
-/start — главное меню
-/study — ежедневное занятие
-/goal 15 — изменить цель
-/progress — мой прогресс
-/lessons — учебные блоки
-/grammar — грамматика
-/help — помощь`, keyboard);
+Выбирай, как удобнее заниматься: прямо в Telegram с помощью кнопок или в приложении — основные функции доступны в обоих форматах.`, keyboard);
   } else if (text.startsWith("/goal")) {
     const goal = Number(text.split(/\s+/)[1]);
     if (!Number.isInteger(goal) || goal < 3 || goal > 100) {
