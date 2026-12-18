@@ -126,9 +126,11 @@ async function nextTarget(env, user) {
   return await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription
     FROM vocabulary v
     LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
-    WHERE (p.vocabulary_id IS NULL OR p.status='new')
+    WHERE (p.vocabulary_id IS NULL OR p.status='new' OR p.next_review_at <= datetime('now') OR (p.status='learning' AND p.next_review_at IS NULL))
       AND NOT EXISTS (SELECT 1 FROM daily_word_log d WHERE d.user_id=? AND d.assignment_date=date('now') AND d.vocabulary_id=v.id)
-    ORDER BY v.unit_number,v.id LIMIT 1`).bind(user.id,user.id).first();
+    ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at <= datetime('now') THEN 0
+                  WHEN p.status='learning' AND p.next_review_at IS NULL THEN 1 ELSE 2 END,
+             COALESCE(v.unit_number,999999),v.id LIMIT 1`).bind(user.id,user.id).first();
 }
 
 export async function startVoiceSession(env, chatId, user) {
@@ -168,7 +170,7 @@ async function getTelegramVoice(env, fileId) {
   return audio;
 }
 
-async function assessPronunciation(env, audio, referenceText) {
+export async function assessPronunciation(env, audio, referenceText, contentType = "audio/ogg; codecs=opus") {
   const config = requireSpeech(env);
   const assessment = {
     ReferenceText: referenceText,
@@ -181,7 +183,7 @@ async function assessPronunciation(env, audio, referenceText) {
     method: "POST",
     headers: {
       "Ocp-Apim-Subscription-Key": config.key,
-      "Content-Type": "audio/ogg; codecs=opus",
+      "Content-Type": contentType,
       "Accept": "application/json",
       "Pronunciation-Assessment": encodeBase64(JSON.stringify(assessment)),
       "EnableProsodyAssessment": "True"
