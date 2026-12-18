@@ -91,7 +91,7 @@ function loadDemo(){
     ["A2","Повседневная жизнь","Откроется после A1",false],
     ["B1","Уверенное общение","Впереди",false],
     ["B2–C2","Свободный английский","Долгосрочная цель",false]
-  ].map((x,i)=>"<div class='path-unit "+(x[3]?"":"locked")+""><b>"+(x[3]?"⭐ ":"🔒 ")+x[0]+" · "+x[1]+"</b><p>"+x[2]+"</p>"+(x[3]?"<button class='path-start' data-demo-start>Начать ознакомительный урок</button>":"")+"</div>").join("");
+  ].map(x => '<div class="path-unit ' + (x[3] ? '' : 'locked') + '"><b>' + (x[3] ? '⭐ ' : '🔒 ') + x[0] + ' · ' + x[1] + '</b><p>' + x[2] + '</p>' + (x[3] ? '<button class="path-start" data-demo-start>Начать ознакомительный урок</button>' : '') + '</div>').join("");
   document.querySelector("[data-demo-start]").onclick=()=>startDemoLesson(false);
   $("start-study").onclick=()=>startDemoLesson(false);
   $("start-placement").textContent="Посмотреть пример диагностики";
