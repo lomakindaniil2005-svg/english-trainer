@@ -529,6 +529,8 @@ async function api(request, env) {
     if(!ok){const m=JSON.parse(s.mistakes_json||"[]");m.push({vocabulary_id:it.vocabulary_id});await env.DB.prepare("UPDATE lesson_sessions SET mistakes_json=? WHERE id=?").bind(JSON.stringify(m),sid).run();}
     const w=await env.DB.prepare("SELECT translation,example_sentence FROM vocabulary WHERE id=?").bind(it.vocabulary_id).first();
     const prior=await env.DB.prepare("SELECT repetitions,correct_streak FROM user_word_progress WHERE user_id=? AND vocabulary_id=?").bind(user.id,it.vocabulary_id).first();
+    const history=await env.DB.prepare("SELECT COUNT(*) total,SUM(CASE WHEN is_correct=0 THEN 1 ELSE 0 END) errors FROM user_exercise_events WHERE user_id=? AND skill_key=?").bind(user.id,"word:"+it.vocabulary_id).first();
+    const errorRate=history?.total?Number(history.errors||0)/Number(history.total):0;
     if(ok){
       const reps=(prior?.repetitions||0)+1,streak=(prior?.correct_streak||0)+1;
       const intervalMinutes=nextReviewDelayMinutes({repetitions:reps,correctStreak:streak,errorRate,strength:0.6});
