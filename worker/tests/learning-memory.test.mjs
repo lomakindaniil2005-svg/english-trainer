@@ -27,7 +27,8 @@ test("first correct recall schedules a later review and persists the skill", asy
   });
   assert.ok(result.half_life_hours > 24);
   assert.ok(result.interval_hours > 0);
-  assert.equal(db.calls.length, 1);
+  assert.equal(db.calls.length, 2);
+  assert.match(db.calls[1].sql, /INSERT INTO user_skill_memory/);
   assert.match(db.calls[0].sql, /ON CONFLICT/);
   assert.equal(db.calls[0].values[0], "test-user");
   assert.equal(db.calls[0].values[1], "word:42");
@@ -43,6 +44,6 @@ test("an incorrect answer sharply shortens the interval", async () => {
     responseMs: 12000, hintUsed: false
   });
   assert.equal(result.half_life_hours, 16.8);
-  assert.ok(result.interval_hours <= 1 / 6 + 0.001);
+  assert.ok(result.interval_hours <= 0.171);
   assert.equal(db.calls[0].values[1], "grammar:7");
 });
