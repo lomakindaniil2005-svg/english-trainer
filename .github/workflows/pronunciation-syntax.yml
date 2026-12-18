@@ -24,8 +24,11 @@ jobs:
           import fs from "node:fs";
           import vm from "node:vm";
           const source = fs.readFileSync("worker/index.js", "utf8");
-          const match = source.match(/STATIC_FILES\["\\/pronunciation\\.js"\] = ("(?:\\\\.|[^"\\\\])*");/);
-          if (!match) throw new Error("Embedded pronunciation.js asset was not found");
-          new vm.Script(JSON.parse(match[1]), { filename: "pronunciation.js" });
+          const marker = 'STATIC_FILES["/pronunciation.js"] = ';
+          const start = source.indexOf(marker);
+          const end = source.indexOf(";\nconst json", start);
+          if (start < 0 || end < 0) throw new Error("Embedded pronunciation.js asset was not found");
+          const scriptLiteral = source.slice(start + marker.length, end);
+          new vm.Script(JSON.parse(scriptLiteral), { filename: "pronunciation.js" });
           console.log("pronunciation.js syntax OK");
           NODE
