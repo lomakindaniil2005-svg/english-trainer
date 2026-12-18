@@ -467,7 +467,7 @@ async function api(request, env) {
     if(!session)return json({error:"Active conversation not found"},404);
     const turn=await env.DB.prepare("SELECT * FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,session.current_turn).first();
     if(!turn)return json({error:"Conversation is already complete"},409);
-    const normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”’]/g,"").replace(/\\s+/g," ");
+    const normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”’]/g,"").replace(/\s+/g," ");
     const accepted=[turn.expected_answer,...JSON.parse(turn.accepted_answers_json||"[]")];
     const ok=accepted.some(x=>normalize(x)===normalize(answer));
     await env.DB.prepare("INSERT INTO dialogue_attempts(session_id,turn_id,user_answer,is_correct) VALUES(?,?,?,?)").bind(sid,turn.id,answer,ok?1:0).run();
