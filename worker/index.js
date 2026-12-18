@@ -446,6 +446,49 @@ async function api(request, env) {
     const reviewTotal=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_words WHERE lesson_id=?").bind(review?.id||0).first();
     return json({sections,hearts:h?.hearts??5,streak:streak||{current_streak:0,longest_streak:0},review:{lesson_id:review?.id,due_count:due?.n||0,total:reviewTotal?.n||0}});
   }
+  if(request.method==="GET"&&url.pathname==="/api/dialogues"){
+    const rows=await env.DB.prepare("SELECT s.scenario_key,s.cefr_level,s.title,s.title_ru,s.description,s.goal,COUNT(t.id) turn_count FROM dialogue_scenarios s JOIN dialogue_turns t ON t.scenario_key=s.scenario_key WHERE s.active=1 GROUP BY s.scenario_key ORDER BY s.sort_order").all();
+    return json({scenarios:rows.results||[],current_level:user.current_level||"A1"});
+  }
+  if(request.method==="POST"&&url.pathname==="/api/dialogue/start"){
+    const b=await request.json(),key=String(b.scenario_key||"").slice(0,80);
+    const scenario=await env.DB.prepare("SELECT scenario_key,cefr_level,title,title_ru,description,goal FROM dialogue_scenarios WHERE scenario_key=? AND active=1").bind(key).first();
+    if(!scenario)return json({error:"Conversation scenario not found"},404);
+    const turns=await env.DB.prepare("SELECT id,turn_number,speaker,bot_message,task_ru,hint FROM dialogue_turns WHERE scenario_key=? ORDER BY turn_number").bind(key).all();
+    if(!turns.results?.length)return json({error:"No dialogue turns available"},400);
+    const sid=crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO dialogue_sessions(id,user_id,scenario_key,total_turns) VALUES(?,?,?,?)").bind(sid,user.id,key,turns.results.length).run();
+    return json({session_id:sid,scenario,turn:turns.results[0],position:1,total:turns.results.length});
+  }
+  if(request.method==="POST"&&url.pathname==="/api/dialogue/answer"){
+    const b=await request.json(),sid=String(b.session_id||""),answer=String(b.answer||"").trim().slice(0,1000);
+    if(!answer)return json({error:"Enter your reply first"},400);
+    const session=await env.DB.prepare("SELECT * FROM dialogue_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();
+    if(!session)return json({error:"Active conversation not found"},404);
+    const turn=await env.DB.prepare("SELECT * FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,session.current_turn).first();
+    if(!turn)return json({error:"Conversation is already complete"},409);
+    const normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”’]/g,"").replace(/\\s+/g," ");
+    const accepted=[turn.expected_answer,...JSON.parse(turn.accepted_answers_json||"[]")];
+    const ok=accepted.some(x=>normalize(x)===normalize(answer));
+    await env.DB.prepare("INSERT INTO dialogue_attempts(session_id,turn_id,user_answer,is_correct) VALUES(?,?,?,?)").bind(sid,turn.id,answer,ok?1:0).run();
+    const skillKey="conversation:"+session.scenario_key;
+    await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) VALUES(?,?,?,?)").bind(user.id,"dialogue:"+sid+":"+turn.id+":"+Date.now(),skillKey,ok?1:0).run();
+    await env.DB.prepare("INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at) VALUES(?,?,?,1,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id,skill_key) DO UPDATE SET strength=MAX(0.05,MIN(0.99,user_skill_state.strength*0.8+?*0.2)),attempts=user_skill_state.attempts+1,correct=user_skill_state.correct+?,updated_at=CURRENT_TIMESTAMP").bind(user.id,skillKey,ok?0.8:0.2,ok?1:0,ok?1:0.2,ok?1:0).run();
+    if(!ok)return json({correct:false,expected:turn.expected_answer,hint:turn.hint,feedback:"Попробуй ещё раз. Обрати внимание на подсказку.",position:session.current_turn,total:session.total_turns});
+    await env.DB.prepare("UPDATE dialogue_sessions SET current_turn=current_turn+1,correct_answers=correct_answers+1 WHERE id=? AND user_id=? AND current_turn=?").bind(sid,user.id,session.current_turn).run();
+    const next=await env.DB.prepare("SELECT id,turn_number,speaker,bot_message,task_ru,hint FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,session.current_turn+1).first();
+    return json({correct:true,feedback:turn.feedback,position:session.current_turn,total:session.total_turns,done:!next,next_turn:next||null});
+  }
+  if(request.method==="POST"&&url.pathname==="/api/dialogue/complete"){
+    const b=await request.json(),sid=String(b.session_id||""),session=await env.DB.prepare("SELECT * FROM dialogue_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();
+    if(!session)return json({error:"Conversation not found"},404);
+    if(session.status==="completed")return json({ok:true,already_completed:true,xp:0});
+    if(session.status!=="active"||session.current_turn<=session.total_turns)return json({error:"Complete every conversation turn first"},400);
+    const completedAt=new Date().toISOString();
+    const award=await awardXp(env,{awardKey:"conversation:"+sid,userId:user.id,activityType:"conversation_completed",xpDelta:10,metadata:{scenario_key:session.scenario_key,score:session.correct_answers,total:session.total_turns},source:"mini_app",createdAt:completedAt,before:[env.DB.prepare("UPDATE dialogue_sessions SET status='completed',completed_at=? WHERE id=? AND user_id=? AND status='active'").bind(completedAt,sid,user.id)],guardSql:"EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND user_id=? AND status='completed' AND completed_at=?)",guardBindings:[sid,user.id,completedAt]});
+    if(!award.awarded)return json({ok:true,already_completed:true,xp:0});
+    return json({ok:true,xp:award.xp_awarded,score:session.correct_answers,total:session.total_turns});
+  }
   if(request.method==="POST"&&url.pathname==="/api/session/start"){
     const b=await request.json(),lid=Number(b.lesson_id),mode=b.mode==="legendary"?"legendary":"core",lesson=await env.DB.prepare("SELECT id,level,unit_number,title FROM lessons WHERE id=?").bind(lid).first();if(!lesson)return json({error:"Lesson not found"},404);
     await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
