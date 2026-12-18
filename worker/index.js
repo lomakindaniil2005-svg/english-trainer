@@ -70,7 +70,7 @@ async function handleWebhook(request, env) {
       await sendMessage(env, message.chat.id, `Готово! Новая цель — ${goal} слов в день. 🎯`);
     }
   } else if (text.startsWith("/progress")) {
-    const row = await env.DB.prepare("SELECT COUNT(*) AS learned FROM user_word_progress WHERE user_id = ? AND status = 'learned'").bind(user.id).first();
+    const row = await env.DB.prepare("SELECT COUNT(*) AS learned FROM user_word_progress WHERE user_id = ? AND status IN ('learned','learning')").bind(user.id).first();
     const xp = await env.DB.prepare("SELECT COALESCE(SUM(xp_delta),0) AS xp FROM user_activity WHERE user_id = ?").bind(user.id).first();
     await sendMessage(env, message.chat.id, `📚 Выучено слов: ${row?.learned || 0}\n⭐ Опыт: ${xp?.xp || 0}\n🎯 Цель в день: ${user.daily_word_goal}`);
   } else if (text.startsWith("/lessons")) {
