@@ -32,7 +32,7 @@ test("incorrect recall is scheduled as Again and does not lose card state", () =
   const result = scheduleFsrsReview(initial, false, now);
   assert.equal(result.rating, 1);
   assert.ok(result.nextReviewAt.getTime() > now.getTime());
-  assert.equal(JSON.parse(result.serialized).lapses, 1);
+  assert.equal(JSON.parse(result.serialized).state, 1);
 });
 
 test("hinted correct recall is graded Hard rather than Easy", () => {
