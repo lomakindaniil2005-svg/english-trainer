@@ -234,8 +234,8 @@ async function handleWebhook(request, env) {
     const rows = await env.DB.prepare(`SELECT u.display_name, COALESCE(SUM(a.xp_delta),0) AS xp
       FROM users u LEFT JOIN user_activity a ON a.user_id=u.id AND a.created_at >= datetime('now','-7 days')
       GROUP BY u.id ORDER BY xp DESC LIMIT 10`).all();
-    const body = (rows.results || []).map((row,i) => `${i+1}. ${row.display_name} — ${row.xp} XP`).join("\\n");
-    await sendMessage(env, message.chat.id, "🏆 <b>Рейтинг за 7 дней</b>\\n\\n" + (body || "Пока нет результатов. Начни заниматься, чтобы попасть в рейтинг!"));
+    const body = (rows.results || []).map((row,i) => `${i+1}. ${row.display_name} — ${row.xp} XP`).join("\n");
+    await sendMessage(env, message.chat.id, "🏆 <b>Рейтинг за 7 дней</b>\n\n" + (body || "Пока нет результатов. Начни заниматься, чтобы попасть в рейтинг!"));
   } else if (text.startsWith("/lessons")) {
     const rows = await env.DB.prepare("SELECT unit_number,title,focus FROM curriculum_units WHERE source_key='english_file' ORDER BY unit_number").all();
     const body = (rows.results || []).map(x => `<b>${x.unit_number}. ${x.title}</b>\n${x.focus}`).join("\n\n");
@@ -256,7 +256,7 @@ async function handleWebhook(request, env) {
       await sendMessage(env,message.chat.id,"📚 Твоя подборка слов:\n\n"+body+"\n\nПовторяй вслух и отмечай прогресс в приложении.");
     }
   } else if (text.startsWith("/help")) {
-    await sendMessage(env, message.chat.id, "<b>Lera English — разделы</b>\\n📚 Слова — ежедневная подборка\\n📊 Прогресс — выученные слова и XP\\n🧭 Уроки — учебные блоки\\n📘 Грамматика — правила и темы\\n🎯 Цель — настройка слов в день\\n🏆 Рейтинг — соревнование за 7 дней\\n📱 Открыть приложение — голос, тест уровня, тропа и расширенные уроки.");
+    await sendMessage(env, message.chat.id, "<b>Lera English — разделы</b>\n📚 Слова — ежедневная подборка\n📊 Прогресс — выученные слова и XP\n🧭 Уроки — учебные блоки\n📘 Грамматика — правила и темы\n🎯 Цель — настройка слов в день\n🏆 Рейтинг — соревнование за 7 дней\n📱 Открыть приложение — голос, тест уровня, тропа и расширенные уроки.");
   } else {
     await sendMessage(env, message.chat.id, "Не нашёл такую команду. Напиши /help — покажу возможности Lera English.");
   }
