@@ -231,7 +231,7 @@ Not yet done:
 - The migration has not been run against live D1.
 - The package has not yet been built/tested in a Cloudflare Workers deployment environment.
 - Telegram and Mini App flows have not been end-to-end tested against this branch.
-- Response-time capture is supported by the endpoint but the current Mini App does not yet send it.
+- The Mini App records per-question response time and sends it with each answer; response time is stored for later calibration, but is not yet used to infer FSRS grades.
 - Birdbrain-style item difficulty is currently a conservative exercise-type prior, not a trained model. The model must be calibrated from clean review logs before any claim of personalization quality.
 - No production deployment has occurred.
 
