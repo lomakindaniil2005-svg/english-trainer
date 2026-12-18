@@ -18,6 +18,10 @@ jobs:
         run: |
           node --input-type=module --check < worker/index.js
           node --input-type=module --check < worker/voice.js
+          node --input-type=module --check < worker/xp.js
+          node --input-type=module --check < worker/tests/xp-awards.integration.mjs
+      - name: Run D1 XP integration tests when credentials are configured
+        run: node --test worker/tests/xp-awards.integration.mjs
       - name: Check embedded pronunciation module
         run: |
           node --input-type=module <<'NODE'
