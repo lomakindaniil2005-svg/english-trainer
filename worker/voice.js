@@ -168,7 +168,7 @@ async function getTelegramVoice(env, fileId) {
   return audio;
 }
 
-async function assessPronunciation(env, audio, referenceText) {
+export async function assessPronunciation(env, audio, referenceText, contentType = "audio/ogg; codecs=opus") {
   const config = requireSpeech(env);
   const assessment = {
     ReferenceText: referenceText,
@@ -181,7 +181,7 @@ async function assessPronunciation(env, audio, referenceText) {
     method: "POST",
     headers: {
       "Ocp-Apim-Subscription-Key": config.key,
-      "Content-Type": "audio/ogg; codecs=opus",
+      "Content-Type": contentType,
       "Accept": "application/json",
       "Pronunciation-Assessment": encodeBase64(JSON.stringify(assessment)),
       "EnableProsodyAssessment": "True"
