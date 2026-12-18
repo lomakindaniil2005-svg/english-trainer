@@ -18,6 +18,7 @@ async function load() {
   if (!response.ok) { $("status").textContent = "Не удалось загрузить профиль."; return; }
   const data = await response.json();
   $("welcome-name").textContent = "Привет, " + (data.user.display_name || "друг") + "!";
+  if ($("course-level")) $("course-level").textContent = String(data.user.current_level || "PRE-A1").toUpperCase();
   $("goal").textContent = `${data.user.daily_word_goal} слов`;
   $("learned").textContent = data.stats.learned;
   $("xp").textContent = data.stats.xp;
