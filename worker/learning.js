@@ -57,7 +57,7 @@ export function calculateMemoryUpdate({
     const spacing = prior
       ? clamp((1 - recallBefore) / (1 - TARGET_RECALL), 0.15, 1)
       : 1;
-    const growth = 1 + (1.2 + 0.95 * quality - 1) * spacing;
+    const growth = 1 + (0.35 + 0.5 * quality) * spacing;
     nextHalfLife = clamp(
       oldHalfLife * growth,
       MIN_HALF_LIFE_HOURS,
