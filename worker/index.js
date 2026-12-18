@@ -201,7 +201,10 @@ async function api(request, env) {
     await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
     const h=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
     const streak=await env.DB.prepare("SELECT current_streak,longest_streak FROM user_streaks WHERE user_id=?").bind(user.id).first();
-    return json({sections,hearts:h?.hearts??5,streak:streak||{current_streak:0,longest_streak:0}});
+    const review=await env.DB.prepare("SELECT id FROM lessons WHERE level='Review' AND unit_number=1").first();
+    const due=await env.DB.prepare("SELECT COUNT(*) n FROM user_word_progress WHERE user_id=? AND next_review_at<=datetime('now')").bind(user.id).first();
+    const reviewTotal=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_words WHERE lesson_id=?").bind(review?.id||0).first();
+    return json({sections,hearts:h?.hearts??5,streak:streak||{current_streak:0,longest_streak:0},review:{lesson_id:review?.id,due_count:due?.n||0,total:reviewTotal?.n||0}});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/start"){
     const b=await request.json(),lid=Number(b.lesson_id),mode=b.mode==="legendary"?"legendary":"core",lesson=await env.DB.prepare("SELECT id,level,unit_number,title FROM lessons WHERE id=?").bind(lid).first();if(!lesson)return json({error:"Lesson not found"},404);
