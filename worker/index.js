@@ -118,18 +118,49 @@ async function sendMessage(env, chatId, text, replyMarkup) {
   await telegram("sendMessage", env.TELEGRAM_BOT_TOKEN, payload);
 }
 
+async function searchKnowledge(db, query, limit = 10) {
+  const clean = String(query || "").trim().slice(0, 120);
+  const terms = [...new Set(clean.toLowerCase().split(/[^\\p{L}\\p{N}]+/u).filter(x => x.length > 1))].slice(0, 6);
+  if (!terms.length) return [];
+  const variants = value => [...new Set([value.toLowerCase(), value.charAt(0).toUpperCase() + value.slice(1).toLowerCase(), value.toUpperCase()])];
+  const clauses = terms.map(() => {
+    const slots = "(content LIKE ? OR content LIKE ? OR content LIKE ? OR LOWER(content) LIKE ? OR document_title LIKE ? OR document_title LIKE ? OR document_title LIKE ? OR LOWER(document_title) LIKE ?)";
+    return slots;
+  });
+  const params = [];
+  for (const term of terms) {
+    const v = variants(term);
+    params.push(...v.map(x => "%" + x + "%"), "%" + term.toLowerCase() + "%", ...v.map(x => "%" + x + "%"), "%" + term.toLowerCase() + "%");
+  }
+  const phrase = variants(clean);
+  const rankParams = [...phrase.map(x => "%" + x + "%"), "%" + clean.toLowerCase() + "%"];
+  const sql = `SELECT source_key, document_title, page_start, page_end, content,
+      CASE WHEN content LIKE ? OR content LIKE ? OR content LIKE ? OR LOWER(content) LIKE ? THEN 0 ELSE 1 END AS exact_match
+    FROM knowledge_chunks
+    WHERE ${clauses.join(" AND ")}
+    ORDER BY exact_match ASC, document_title ASC, page_start ASC
+    LIMIT ?`;
+  const rows = await db.prepare(sql).bind(...rankParams, ...params, Math.max(1, Math.min(20, Number(limit) || 10))).all();
+  return rows.results || [];
+}
+
+function escapeTelegramHtml(value) {
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 async function handleWebhook(request, env) {
   if (env.TELEGRAM_WEBHOOK_SECRET && request.headers.get("x-telegram-bot-api-secret-token") !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Unauthorized" }, 401);
   const update = await request.json();
   const callback = update.callback_query;
   if (callback?.id) await telegram("answerCallbackQuery", env.TELEGRAM_BOT_TOKEN, { callback_query_id: callback.id });
-  const callbackCommands = { study:"/study", progress:"/progress", lessons:"/lessons", grammar:"/grammar", voice:"/voice", goal15:"/goal 15", help:"/help" };
+  const callbackCommands = { study:"/study", progress:"/progress", lessons:"/lessons", grammar:"/grammar", voice:"/voice", search:"/search", goal15:"/goal 15", help:"/help" };
   const keyboardCommands = {
     "📚 Слова": "/study",
     "🎙️ Голос": "/voice",
     "📊 Прогресс": "/progress",
     "🧭 Уроки": "/lessons",
     "📘 Грамматика": "/grammar",
+    "🔎 Материалы": "/search",
     "🎯 Цель": "/goal",
     "🏆 Рейтинг": "/leaderboard",
     "❓ Помощь": "/help"
@@ -148,7 +179,7 @@ async function handleWebhook(request, env) {
       keyboard: [
         [{ text: "📱 Открыть приложение", web_app: { url: env.PUBLIC_APP_URL } }],
         [{ text: "📚 Слова" }, { text: "🎙️ Голос" }, { text: "📊 Прогресс" }],
-        [{ text: "🧭 Уроки" }, { text: "📘 Грамматика" }],
+        [{ text: "🧭 Уроки" }, { text: "📘 Грамматика" }, { text: "🔎 Материалы" }],
         [{ text: "🎯 Цель" }, { text: "🏆 Рейтинг" }],
         [{ text: "❓ Помощь" }]
       ],
@@ -156,7 +187,7 @@ async function handleWebhook(request, env) {
       is_persistent: true,
       input_field_placeholder: "Выбери раздел Lera English"
     };
-    await telegram("setMyCommands", env.TELEGRAM_BOT_TOKEN, { commands: [{command:"start",description:"Открыть главное меню"},{command:"study",description:"Слова на сегодня"},{command:"voice",description:"Голосовая практика"},{command:"goal",description:"Изменить дневную цель"},{command:"progress",description:"Посмотреть прогресс"},{command:"lessons",description:"Учебные блоки"},{command:"grammar",description:"Грамматика"},{command:"leaderboard",description:"Рейтинг участников"},{command:"help",description:"Помощь"}] });
+    await telegram("setMyCommands", env.TELEGRAM_BOT_TOKEN, { commands: [{command:"start",description:"Открыть главное меню"},{command:"study",description:"Слова на сегодня"},{command:"voice",description:"Голосовая практика"},{command:"goal",description:"Изменить дневную цель"},{command:"progress",description:"Посмотреть прогресс"},{command:"lessons",description:"Учебные блоки"},{command:"grammar",description:"Грамматика"},{command:"search",description:"Поиск по учебникам и материалам"},{command:"leaderboard",description:"Рейтинг участников"},{command:"help",description:"Помощь"}] });
     await telegram("setMyDescription", env.TELEGRAM_BOT_TOKEN, { description:"Lera English — твой личный тренажёр английского. Учись каждый день: слова, грамматика, произношение, тесты, уровни и соревнование с другими участниками. Выбери свою цель и двигайся к свободному английскому небольшими шагами." });
     await telegram("setMyShortDescription", env.TELEGRAM_BOT_TOKEN, { short_description:"Английский каждый день: слова, произношение, грамматика и личный прогресс." });
     if (env.PUBLIC_APP_URL) await telegram("setChatMenuButton", env.TELEGRAM_BOT_TOKEN, { chat_id: message.chat.id, menu_button:{type:"web_app",text:"Учиться",web_app:{url:env.PUBLIC_APP_URL}} });
@@ -201,6 +232,23 @@ async function handleWebhook(request, env) {
     const rows = await env.DB.prepare("SELECT title,level FROM grammar_topics ORDER BY id").all();
     const body = (rows.results || []).map((x,i) => `${i+1}. ${x.title} (${x.level})`).join("\n");
     await sendMessage(env, message.chat.id, "📘 Грамматические темы:\n" + (body || "Темы пока не добавлены."));
+  } else if (/^\\/search(?:@\\w+)?(?:\\s|$)/i.test(text)) {
+    const query = text.replace(/^\\/search(?:@\\w+)?\\s*/i, "").trim();
+    if (query.length < 2) {
+      await sendMessage(env, message.chat.id, "🔎 Напиши запрос после команды, например: <code>/search Present Simple</code> или <code>/search путешествия</code>.");
+    } else {
+      const results = await searchKnowledge(env.DB, query, 5);
+      if (!results.length) {
+        await sendMessage(env, message.chat.id, "По этому запросу в учебных материалах ничего не найдено. Попробуй другие слова.");
+      } else {
+        const body = results.map((item, index) => {
+          const page = item.page_start ? " · стр. " + item.page_start + (item.page_end && item.page_end !== item.page_start ? "–" + item.page_end : "") : "";
+          const snippet = String(item.content || "").replace(/\\s+/g, " ").slice(0, 420);
+          return (index + 1) + ". <b>" + escapeTelegramHtml(item.document_title) + "</b>" + page + "\\n" + escapeTelegramHtml(snippet);
+        }).join("\\n\\n");
+        await sendMessage(env, message.chat.id, "🔎 <b>Найдено в учебных материалах</b>\\n\\n" + body);
+      }
+    }
   } else if (text.startsWith("/study")) {
     const rows = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,v.example_sentence
       FROM vocabulary v LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
@@ -288,6 +336,12 @@ async function api(request, env) {
       FROM users u LEFT JOIN user_activity a ON a.user_id=u.id AND a.created_at >= datetime('now','-7 days')
       GROUP BY u.id ORDER BY xp DESC LIMIT 50`).all();
     return json({ leaderboard: rows.results || [] });
+  }
+  if (request.method === "GET" && url.pathname === "/api/knowledge/search") {
+    const query = (url.searchParams.get("q") || "").trim();
+    if (query.length < 2) return json({ results: [] });
+    const results = await searchKnowledge(env.DB, query, 20);
+    return json({ results });
   }
   if (request.method === "GET" && url.pathname === "/api/knowledge") {
     const [units, grammar] = await Promise.all([
