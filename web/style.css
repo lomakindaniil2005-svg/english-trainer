@@ -223,3 +223,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+.tagline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.level-chip{display:inline-flex;align-items:center;padding:5px 9px;border-radius:999px;background:#e8f4eb;color:#176b4d;font-size:10px;font-weight:900;letter-spacing:.7px;border:1px solid #d5e9d9}
