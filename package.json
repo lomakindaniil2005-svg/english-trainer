@@ -8,7 +8,10 @@
     "deploy": "wrangler deploy",
     "db:local": "wrangler d1 execute english-trainer --local --file=./schema.sql",
     "db:remote": "wrangler d1 execute english-trainer --remote --file=./schema.sql",
-    "test": "node --test"
+    "test": "node --test",
+    "build:static": "node scripts/build-static.mjs",
+    "pretest": "node scripts/build-static.mjs --check",
+    "predeploy": "node scripts/build-static.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
