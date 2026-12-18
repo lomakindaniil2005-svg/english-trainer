@@ -1,3 +1,4 @@
+import { awardXp } from "./xp.js";
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 
 async function telegram(method, token, body) {
@@ -293,23 +294,22 @@ export async function processVoiceReply(env, message, user) {
       return;
     }
 
-    const existing = await env.DB.prepare("SELECT status FROM user_word_progress WHERE user_id=? AND vocabulary_id=?")
-      .bind(user.id,session.vocabulary_id).first();
-    await env.DB.prepare(`INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at)
-      VALUES(?,?,'learned',1,1,datetime('now','+1 day'),datetime('now'))
-      ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learned',repetitions=user_word_progress.repetitions+1,correct_streak=user_word_progress.correct_streak+1,next_review_at=datetime('now','+1 day'),last_reviewed_at=datetime('now')`)
-      .bind(user.id,session.vocabulary_id).run();
-    await env.DB.prepare("INSERT OR IGNORE INTO daily_word_log(user_id,assignment_date,vocabulary_id) VALUES(?,date('now'),?)")
-      .bind(user.id,session.vocabulary_id).run();
-    await env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,(SELECT COUNT(*) FROM daily_word_log WHERE user_id=? AND assignment_date=date('now'))) WHERE user_id=? AND assignment_date=date('now')")
-      .bind(user.id,user.id).run();
-    if (existing?.status !== "learned") {
-      await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'pronunciation_passed',5,?)")
-        .bind(user.id,JSON.stringify({vocabulary_id:session.vocabulary_id,score:overall,accuracy})).run();
-    }
+    const learnedAt=new Date().toISOString();
+    const award=await awardXp(env,{
+      awardKey:"word-learned:"+user.id+":"+session.vocabulary_id,
+      userId:user.id,
+      activityType:"pronunciation_passed",
+      xpDelta:5,
+      metadata:{vocabulary_id:session.vocabulary_id,score:overall,accuracy},
+      source:"telegram_voice",
+      createdAt:learnedAt,
+      before:[env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at) VALUES(?,?,'learned',1,1,datetime('now','+1 day'),?) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learned',repetitions=user_word_progress.repetitions+1,correct_streak=user_word_progress.correct_streak+1,next_review_at=datetime('now','+1 day'),last_reviewed_at=? WHERE user_word_progress.status<>'learned'").bind(user.id,session.vocabulary_id,learnedAt,learnedAt)],
+      guardSql:"EXISTS (SELECT 1 FROM user_word_progress WHERE user_id=? AND vocabulary_id=? AND status='learned' AND last_reviewed_at=?)",
+      guardBindings:[user.id,session.vocabulary_id,learnedAt]
+    });
     await env.DB.prepare("UPDATE voice_sessions SET status='completed',updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
       .bind(user.id).run();
-    lines.push("\n✅ <b>Слово засчитано!</b> +5 XP");
+    lines.push("\n✅ <b>Слово засчитано!</b> +" + award.xp_awarded + " XP");
     await sendMessage(env,chatId,lines.join("\n"));
     await startVoiceSession(env,chatId,user);
   } catch (error) {
