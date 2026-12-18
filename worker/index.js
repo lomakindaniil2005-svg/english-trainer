@@ -154,18 +154,26 @@ async function api(request, env) {
     return json({ unit, words: rows.results || [] });
   }
   if (request.method === "GET" && url.pathname === "/api/path") {
-    const rows=await env.DB.prepare("SELECT l.id,l.level,l.unit_number,l.title,l.description,COUNT(lw.vocabulary_id) word_count FROM lessons l LEFT JOIN lesson_words lw ON lw.lesson_id=l.id GROUP BY l.id ORDER BY l.sort_order,l.unit_number").all();
-    const steps=[];
-    for(const l of rows.results||[]){
-      const done=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_tests WHERE lesson_id=? AND user_id=? AND passed=1").bind(l.id,user.id).first();
-      const learned=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_words lw JOIN user_word_progress p ON p.vocabulary_id=lw.vocabulary_id AND p.user_id=? AND p.status='learned' WHERE lw.lesson_id=?").bind(user.id,l.id).first();
-      const types=await env.DB.prepare("SELECT step_type,title,sort_order FROM course_steps WHERE lesson_id=? ORDER BY sort_order").bind(l.id).all();
-      steps.push({id:l.id,unit_number:l.unit_number,title:l.title,word_count:l.word_count,learned:learned?.n||0,completed:(done?.n||0)>0,unlocked:steps.length===0||steps[steps.length-1].completed,activities:types.results||[]});
+    const sectionRows=await env.DB.prepare("SELECT id,title,cefr_level,sort_order FROM course_sections ORDER BY sort_order").all();
+    const sections=[];let previousSectionCompleted=true;
+    for(const section of sectionRows.results||[]){
+      const rows=await env.DB.prepare("SELECT l.id,l.level,l.unit_number,l.title,l.description,COUNT(DISTINCT lw.vocabulary_id) word_count FROM course_steps cs JOIN lessons l ON l.id=cs.lesson_id LEFT JOIN lesson_words lw ON lw.lesson_id=l.id WHERE cs.section_id=? GROUP BY l.id ORDER BY l.sort_order,l.unit_number").bind(section.id).all();
+      const steps=[];let previousLessonCompleted=previousSectionCompleted;
+      for(const l of rows.results||[]){
+        const done=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_tests WHERE lesson_id=? AND user_id=? AND passed=1").bind(l.id,user.id).first();
+        const learned=await env.DB.prepare("SELECT COUNT(DISTINCT lw.vocabulary_id) n FROM lesson_words lw JOIN user_word_progress p ON p.vocabulary_id=lw.vocabulary_id AND p.user_id=? AND p.status IN ('learned','learning') WHERE lw.lesson_id=?").bind(user.id,l.id).first();
+        const types=await env.DB.prepare("SELECT step_type,title,sort_order FROM course_steps WHERE lesson_id=? ORDER BY sort_order").bind(l.id).all();
+        const completed=(done?.n||0)>0;
+        steps.push({id:l.id,level:l.level,unit_number:l.unit_number,title:l.title,word_count:l.word_count,learned:learned?.n||0,completed,unlocked:previousLessonCompleted,activities:types.results||[]});
+        previousLessonCompleted=completed;
+      }
+      sections.push({level:section.cefr_level,title:section.title,steps});
+      previousSectionCompleted=rows.results?.length>0&&(steps.every(x=>x.completed));
     }
-    const hearts=await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
     const h=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
     const streak=await env.DB.prepare("SELECT current_streak,longest_streak FROM user_streaks WHERE user_id=?").bind(user.id).first();
-    return json({sections:[{level:"B1",title:"English File — практическая тропа",steps}],hearts:h?.hearts??5,streak:streak||{current_streak:0,longest_streak:0}});
+    return json({sections,hearts:h?.hearts??5,streak:streak||{current_streak:0,longest_streak:0}});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/start"){
     const b=await request.json(),lid=Number(b.lesson_id),lesson=await env.DB.prepare("SELECT id,level,unit_number,title FROM lessons WHERE id=?").bind(lid).first();if(!lesson)return json({error:"Lesson not found"},404);
