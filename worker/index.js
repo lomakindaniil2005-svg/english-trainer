@@ -14,6 +14,19 @@ if (typeof STATIC_FILES["/app.js"] === "string") {
   }
 }
 
+if (typeof STATIC_FILES["/app.js"] === "string") {
+  const adaptiveAppJs = STATIC_FILES["/app.js"];
+  const originalQuestionStart = `const q=s.questions[s.index];let html=`;
+  const timedQuestionStart = `const q=s.questions[s.index];q.startedAt=Date.now();let html=`;
+  const originalAnswerPayload = `body:JSON.stringify({session_id:s.id,position:q.position,answer})`;
+  const timedAnswerPayload = `body:JSON.stringify({session_id:s.id,position:q.position,answer,response_ms:q.startedAt?Date.now()-q.startedAt:null})`;
+  if (adaptiveAppJs.includes(originalQuestionStart) && adaptiveAppJs.includes(originalAnswerPayload)) {
+    STATIC_FILES["/app.js"] = adaptiveAppJs
+      .replace(originalQuestionStart, timedQuestionStart)
+      .replace(originalAnswerPayload, timedAnswerPayload);
+  }
+}
+
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status,
   headers: { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization", "access-control-allow-methods": "GET,POST,OPTIONS" }
