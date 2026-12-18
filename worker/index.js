@@ -501,7 +501,8 @@ async function api(request, env) {
     return json({ ok:true, xp_awarded: existing?.status === "learned" ? 0 : 5 });
   }
 
-  // Mini App and Telegram share one pending pronunciation target per learner.\n  if (request.method === "GET" && url.pathname === "/api/pronunciation/next") {
+  // Mini App and Telegram share one pending pronunciation target per learner.
+  if (request.method === "GET" && url.pathname === "/api/pronunciation/next") {
     const chatId = String(user.telegram_id);
     let target = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,p.status,p.repetitions
       FROM voice_sessions s JOIN vocabulary v ON v.id=s.vocabulary_id
