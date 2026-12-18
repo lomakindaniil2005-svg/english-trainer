@@ -17,7 +17,7 @@ CREATE INDEX IF NOT EXISTS idx_session_grammar_question ON lesson_session_items(
 INSERT OR IGNORE INTO lesson_grammar_questions
 (id,lesson_id,grammar_topic_id,prompt,options_json,correct_answer,explanation,sort_order)
 VALUES
-(1,20,34,'Choose the correct form: I ___ a student.','["am","is","are"]','is','With he, she and it, use is. I use am; you, we and they use are.',1),
+(1,20,34,'Choose the correct form: I ___ a student.','["am","is","are"]','am','Use am with I: I am a student.',1),
 (2,21,34,'Complete the question: ___ you from Spain?','["Am","Is","Are"]','Are','In a question with you, put are before the subject: Are you…?',1),
 (3,22,3,'Which date is written correctly in British English?','["the twenty-first of May","the twenty-one of May","the twenty-first May"]','the twenty-first of May','Use an ordinal number for the day: the twenty-first of May.',1),
 (4,23,34,'Choose the correct form: They ___ from Canada.','["am","is","are"]','are','They takes are: They are from Canada.',1),
@@ -27,7 +27,7 @@ VALUES
 (8,27,34,'Complete the sentence: The sky ___ blue.','["am","is","are"]','is','The sky is singular, so use is.',1),
 (9,28,33,'___ two chairs in the room.','["There is","There are","It is"]','There are','Use there are with plural nouns: two chairs.',1),
 (10,29,35,'She ___ a small dog.','["have got","has got","is got"]','has got','Use has got with he, she and it.',1),
-(11,30,25,'There are ___ apples on the table.','["much","many","any"]','many','Apples are countable plural nouns, so use how many.',1),
+(11,30,25,'There are ___ apples on the table.','["much","many","any"]','many','Apples are countable plural nouns, so use many.',1),
 (12,31,37,'Look! He ___ a blue shirt.','["wears","is wearing","wear"]','is wearing','Present Continuous is am/is/are + verb-ing for an action happening now.',1),
 (13,32,7,'My birthday is ___ June.','["at","on","in"]','in','Use in with months: in June.',1),
 (14,33,41,'She ___ to work every day.','["go","goes","is going"]','goes','In Present Simple, add -s to the verb with he, she and it.',1),
