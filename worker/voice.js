@@ -48,7 +48,12 @@ function encodeBase64(value) {
 
 export async function transcribeWithCloudflare(env, audio) {
   if (!env.AI) throw new Error("Cloudflare Workers AI не подключён к Worker (binding AI).");
-  const base64 = Buffer.from(audio).toString("base64");
+  const bytes = audio instanceof Uint8Array ? audio : new Uint8Array(audio);
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  const base64 = btoa(binary);
   const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
     audio: base64,
     task: "transcribe",
