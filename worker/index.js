@@ -504,9 +504,9 @@ async function api(request, env) {
   if (request.method === "GET" && url.pathname === "/api/pronunciation/next") {
     const target = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,p.status,p.repetitions
       FROM vocabulary v LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
-      WHERE p.vocabulary_id IS NULL OR p.status IN ('new','learning') OR p.next_review_at <= datetime('now')
+      WHERE p.vocabulary_id IS NULL OR p.status='new' OR p.next_review_at <= datetime('now') OR (p.status='learning' AND p.next_review_at IS NULL)
       ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at <= datetime('now') THEN 0
-                    WHEN p.status='learning' THEN 1 ELSE 2 END,
+                    WHEN p.status='learning' AND p.next_review_at IS NULL THEN 1 ELSE 2 END,
                COALESCE(v.unit_number,999999),v.id LIMIT 1`).bind(user.id).first();
     return target ? json({done:false,word:target}) : json({done:true});
   }
