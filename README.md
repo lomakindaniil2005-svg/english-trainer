@@ -42,3 +42,11 @@ Set the D1 database ID in `wrangler.toml` before deployment.
 3. Review scheduling and lesson-end tests.
 4. Telegram audio prompts and voice replies.
 5. XP, streaks and leaderboards.
+
+## Private source knowledge import
+
+The private source archive is preserved separately. Searchable text can be imported into D1 through the authenticated `/knowledge-import` page using `Lera_English_Knowledge_Import_v4.json`. The importer is resumable and skips duplicate chunk hashes. It imports extracted text only; 11 scanned PDFs still need OCR. MP3 files remain in the archive and are not copied into D1 or R2.
+
+## Telegram voice practice
+
+The `/voice` command sends a generated OGG/OPUS voice note, waits for a Telegram voice reply, and assesses the reply against the target word with Azure Speech Pronunciation Assessment. It records pronunciation accuracy, fluency, completeness, optional prosody, and detailed word/phoneme results. A word is counted toward the daily goal only after it passes the configured pronunciation threshold. No R2 bucket is required.
