@@ -120,7 +120,7 @@ async function sendMessage(env, chatId, text, replyMarkup) {
 
 async function searchKnowledge(db, query, limit = 10) {
   const clean = String(query || "").trim().slice(0, 120);
-  const terms = [...new Set(clean.toLowerCase().split(/[^\\p{L}\\p{N}]+/u).filter(x => x.length > 1))].slice(0, 6);
+  const terms = [...new Set(clean.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 1))].slice(0, 6);
   if (!terms.length) return [];
   const variants = value => [...new Set([value.toLowerCase(), value.charAt(0).toUpperCase() + value.slice(1).toLowerCase(), value.toUpperCase()])];
   const clauses = terms.map(() => {
@@ -232,8 +232,8 @@ async function handleWebhook(request, env) {
     const rows = await env.DB.prepare("SELECT title,level FROM grammar_topics ORDER BY id").all();
     const body = (rows.results || []).map((x,i) => `${i+1}. ${x.title} (${x.level})`).join("\n");
     await sendMessage(env, message.chat.id, "📘 Грамматические темы:\n" + (body || "Темы пока не добавлены."));
-  } else if (/^\\/search(?:@\\w+)?(?:\\s|$)/i.test(text)) {
-    const query = text.replace(/^\\/search(?:@\\w+)?\\s*/i, "").trim();
+  } else if (/^\/search(?:@\w+)?(?:\s|$)/i.test(text)) {
+    const query = text.replace(/^\/search(?:@\w+)?\s*/i, "").trim();
     if (query.length < 2) {
       await sendMessage(env, message.chat.id, "🔎 Напиши запрос после команды, например: <code>/search Present Simple</code> или <code>/search путешествия</code>.");
     } else {
@@ -243,10 +243,10 @@ async function handleWebhook(request, env) {
       } else {
         const body = results.map((item, index) => {
           const page = item.page_start ? " · стр. " + item.page_start + (item.page_end && item.page_end !== item.page_start ? "–" + item.page_end : "") : "";
-          const snippet = String(item.content || "").replace(/\\s+/g, " ").slice(0, 420);
-          return (index + 1) + ". <b>" + escapeTelegramHtml(item.document_title) + "</b>" + page + "\\n" + escapeTelegramHtml(snippet);
-        }).join("\\n\\n");
-        await sendMessage(env, message.chat.id, "🔎 <b>Найдено в учебных материалах</b>\\n\\n" + body);
+          const snippet = String(item.content || "").replace(/\s+/g, " ").slice(0, 420);
+          return (index + 1) + ". <b>" + escapeTelegramHtml(item.document_title) + "</b>" + page + "\n" + escapeTelegramHtml(snippet);
+        }).join("\n\n");
+        await sendMessage(env, message.chat.id, "🔎 <b>Найдено в учебных материалах</b>\n\n" + body);
       }
     }
   } else if (text.startsWith("/study")) {
