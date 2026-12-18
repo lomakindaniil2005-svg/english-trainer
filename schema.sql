@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS user_word_progress (
   correct_streak INTEGER NOT NULL DEFAULT 0,
   next_review_at TEXT,
   last_reviewed_at TEXT,
+  fsrs_state_json TEXT,
+  scheduler_version TEXT NOT NULL DEFAULT 'legacy-v1',
   PRIMARY KEY(user_id, vocabulary_id)
 );
 CREATE TABLE IF NOT EXISTS lessons (
@@ -107,7 +109,25 @@ CREATE TABLE IF NOT EXISTS user_activity (
   metadata_json TEXT,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS telegram_review_sessions (
+  session_id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  chat_id TEXT NOT NULL,
+  vocabulary_id INTEGER NOT NULL REFERENCES vocabulary(id) ON DELETE CASCADE,
+  expected_answer TEXT NOT NULL,
+  options_json TEXT NOT NULL,
+  user_answer TEXT,
+  is_correct INTEGER,
+  answered INTEGER NOT NULL DEFAULT 0 CHECK (answered IN (0, 1)),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  answered_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_telegram_review_user_pending
+ON telegram_review_sessions(user_id,chat_id,answered,created_at);
+
 CREATE INDEX IF NOT EXISTS idx_vocabulary_level_unit ON vocabulary(level, unit_number);
 CREATE INDEX IF NOT EXISTS idx_progress_review ON user_word_progress(user_id, next_review_at);
 CREATE INDEX IF NOT EXISTS idx_daily_assignments_date ON daily_assignments(assignment_date);
 CREATE INDEX IF NOT EXISTS idx_activity_user_created ON user_activity(user_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_user_word_progress_user_due ON user_word_progress(user_id, next_review_at);
