@@ -59,12 +59,29 @@ async function handleWebhook(request, env) {
   const user = await ensureUser(env.DB, message.from);
   const text = (message.text || "").trim();
   if (text.startsWith("/start")) {
-    const keyboard = { keyboard: [...(env.PUBLIC_APP_URL ? [[{ text: "🚀 Открыть тренажёр", web_app: { url: env.PUBLIC_APP_URL } }]] : []), [{ text: "/study" }, { text: "/progress" }], [{ text: "/lessons" }, { text: "/grammar" }], [{ text: "/goal 15" }, { text: "/help" }]], resize_keyboard: true, is_persistent: true, input_field_placeholder: "Выбери действие" };
+    const keyboard = { keyboard: [[{ text: "/study" }, { text: "/progress" }], [{ text: "/lessons" }, { text: "/grammar" }], [{ text: "/goal 15" }, { text: "/help" }]], resize_keyboard: true, is_persistent: true, input_field_placeholder: "Выбери команду бота" };
     await telegram("setMyCommands", env.TELEGRAM_BOT_TOKEN, { commands: [{command:"start",description:"Открыть Lera English"},{command:"study",description:"Начать ежедневное занятие"},{command:"goal",description:"Изменить дневную цель"},{command:"progress",description:"Посмотреть мой прогресс"},{command:"lessons",description:"Открыть учебные блоки"},{command:"grammar",description:"Темы и правила грамматики"},{command:"help",description:"Все команды и помощь"}] });
     await telegram("setMyDescription", env.TELEGRAM_BOT_TOKEN, { description:"Lera English — твой личный тренажёр английского. Учись каждый день: слова, грамматика, произношение, тесты, уровни и соревнование с другими участниками. Выбери свою цель и двигайся к свободному английскому небольшими шагами." });
     await telegram("setMyShortDescription", env.TELEGRAM_BOT_TOKEN, { short_description:"Английский каждый день: слова, произношение, грамматика и личный прогресс." });
     if (env.PUBLIC_APP_URL) await telegram("setChatMenuButton", env.TELEGRAM_BOT_TOKEN, { chat_id: message.chat.id, menu_button:{type:"web_app",text:"Учиться",web_app:{url:env.PUBLIC_APP_URL}} });
-    await sendMessage(env, message.chat.id, `Привет, ${user.display_name}! 👋\\n\\nДобро пожаловать в <b>Lera English</b> — твой личный тренажёр английского.\\n\\n🎯 Твоя цель: <b>${user.daily_word_goal} слов в день</b>.\\n📚 Учись на коротких уроках и закрепляй слова повторением.\\n🎧 Слушай произношение и тренируй ответы голосом.\\n🏆 Зарабатывай XP, открывай уровни и соревнуйся с другими.\\n\\nНачни с определения уровня или сразу открой свой учебный путь.\\n\\n/start — главное меню\\n/study — ежедневное занятие\\n/goal 15 — изменить цель\\n/progress — мой прогресс\\n/lessons — учебные блоки\\n/grammar — грамматика\\n/help — помощь`, keyboard);
+    await sendMessage(env, message.chat.id, `Привет, ${user.display_name}! 👋
+
+Добро пожаловать в <b>Lera English</b> — твой личный тренажёр английского.
+
+🎯 Твоя цель: <b>${user.daily_word_goal} слов в день</b>.
+📚 Учись на коротких уроках и закрепляй слова повторением.
+🎧 Слушай произношение и тренируй ответы голосом.
+🏆 Зарабатывай XP, открывай уровни и соревнуйся с другими.
+
+Начни с определения уровня или сразу открой свой учебный путь.
+
+/start — главное меню
+/study — ежедневное занятие
+/goal 15 — изменить цель
+/progress — мой прогресс
+/lessons — учебные блоки
+/grammar — грамматика
+/help — помощь`, keyboard);
   } else if (text.startsWith("/goal")) {
     const goal = Number(text.split(/\s+/)[1]);
     if (!Number.isInteger(goal) || goal < 3 || goal > 100) {
