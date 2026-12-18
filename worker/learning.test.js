@@ -60,7 +60,7 @@ test("incorrect recall schedules a short retry and lowers half-life", () => {
     prior, nowMs, isCorrect: false, responseMs: 1800, hintUsed: false
   });
   assert.equal(result.intervalHours, 1 / 6);
-  assert.equal(result.nextHalfLife, 8.4);
+  assert.ok(Math.abs(result.nextHalfLife - 8.4) < 1e-9);
   assert.ok(result.estimatedRecall < 1);
 });
 
