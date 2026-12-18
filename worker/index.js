@@ -170,7 +170,18 @@ async function handleWebhook(request, env) {
   };
   const message = update.message || (callback ? { ...callback.message, from: callback.from, text: callbackCommands[callback.data] || "/help" } : null);
   if (!message?.from || !message.chat?.id) return json({ ok: true });
-  const user = await ensureUser(env.DB, message.from);
+  let user;
+  try {
+    user = await ensureUser(env.DB, message.from);
+  } catch (error) {
+    console.error("Telegram user bootstrap failed", error?.message || error);
+    const command = (message.text || "").trim();
+    const fallback = command.startsWith("/start")
+      ? "Привет! 👋 Lera English временно не может загрузить твой учебный профиль из-за ограничения базы данных.\n\nПопробуй ещё раз немного позже. Пока можешь пройти ознакомительный урок в приложении: https://english-trainer.lomakindaniil2005.workers.dev/?demo=1"
+      : "Я получил сообщение, но сейчас база учебных данных временно недоступна. Прогресс и уроки пока не загружаются. Попробуй позже; ознакомительный режим доступен здесь: https://english-trainer.lomakindaniil2005.workers.dev/?demo=1";
+    await sendMessage(env, message.chat.id, fallback);
+    return json({ ok: true, degraded: true });
+  }
   if (message.voice) {
     await processVoiceReply(env, message, user);
     return json({ ok: true });
