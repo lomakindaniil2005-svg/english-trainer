@@ -77,3 +77,74 @@ export async function recordLearningAttempt(db, {
     next_review_at: new Date(nowMs + intervalHours * 3600000).toISOString()
   };
 }
+
+
+// Interpretable Rasch-style IRT-lite baseline. Item difficulty is shared;
+// learner ability remains per-user in user_skill_state.
+function logistic(value) {
+  return 1 / (1 + Math.exp(-value));
+}
+
+function logit(probability) {
+  const p = Math.max(0.05, Math.min(0.95, probability));
+  return Math.log(p / (1 - p));
+}
+
+function clampIrt(value, min = -3, max = 3) {
+  return Math.max(min, Math.min(max, value));
+}
+
+export function rankAdaptiveItems(items, targetProbability = 0.78) {
+  return [...items].sort((left, right) => {
+    const dueDifference = Number(right.is_due || 0) - Number(left.is_due || 0);
+    if (dueDifference) return dueDifference;
+    const leftTheta = logit(Number(left.skill_strength ?? 0.5));
+    const rightTheta = logit(Number(right.skill_strength ?? 0.5));
+    const leftProbability = logistic(leftTheta - Number(left.difficulty || 0));
+    const rightProbability = logistic(rightTheta - Number(right.difficulty || 0));
+    return Math.abs(leftProbability - targetProbability) - Math.abs(rightProbability - targetProbability);
+  });
+}
+
+export async function updateIrtLite(db, { userId, skillKey, isCorrect }) {
+  if (!userId || !skillKey) return null;
+  const [learner, item] = await Promise.all([
+    db.prepare("SELECT strength FROM user_skill_state WHERE user_id=? AND skill_key=?").bind(userId, skillKey).first(),
+    db.prepare("SELECT difficulty FROM skill_difficulty WHERE skill_key=?").bind(skillKey).first()
+  ]);
+  const theta = logit(Number(learner?.strength ?? 0.5));
+  const difficulty = clampIrt(Number(item?.difficulty ?? 0));
+  const probability = logistic(theta - difficulty);
+  const observed = isCorrect ? 1 : 0;
+  const nextTheta = clampIrt(theta + 0.15 * (observed - probability));
+  const nextDifficulty = clampIrt(difficulty + 0.05 * (probability - observed));
+  const nextStrength = logistic(nextTheta);
+
+  await db.batch([
+    db.prepare(`
+      INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at)
+      VALUES(?,?,?,1,?,CURRENT_TIMESTAMP)
+      ON CONFLICT(user_id,skill_key) DO UPDATE SET
+        strength=excluded.strength,
+        attempts=user_skill_state.attempts+1,
+        correct=user_skill_state.correct+excluded.correct,
+        updated_at=CURRENT_TIMESTAMP
+    `).bind(userId, skillKey, nextStrength, observed),
+    db.prepare(`
+      INSERT INTO skill_difficulty(skill_key,difficulty,attempts,correct,updated_at)
+      VALUES(?,?,1,?,CURRENT_TIMESTAMP)
+      ON CONFLICT(skill_key) DO UPDATE SET
+        difficulty=excluded.difficulty,
+        attempts=skill_difficulty.attempts+1,
+        correct=skill_difficulty.correct+excluded.correct,
+        updated_at=CURRENT_TIMESTAMP
+    `).bind(skillKey, nextDifficulty, observed)
+  ]);
+
+  return {
+    probability: Number(probability.toFixed(3)),
+    ability: Number(nextTheta.toFixed(3)),
+    strength: Number(nextStrength.toFixed(3)),
+    difficulty: Number(nextDifficulty.toFixed(3))
+  };
+}
