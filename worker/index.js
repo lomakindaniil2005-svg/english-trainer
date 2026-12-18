@@ -437,7 +437,7 @@ async function api(request, env) {
     return json({session_id:sid,lesson,questions:qs.map((q,i)=>({position:i+1,type:q.type,prompt:q.prompt,options:q.options,example:q.example,speak:q.answer}))});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/answer"){
-    const b=await request.json(),sid=String(b.session_id||""),pos=Number(b.position),answer=String(b.answer||"").trim(),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);
+    const b=await request.json(),sid=String(b.session_id||""),pos=Number(b.position),answer=String(b.answer||"").trim(),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);
     const it=await env.DB.prepare("SELECT * FROM lesson_session_items WHERE session_id=? AND position=? AND answered=0").bind(sid,pos-1).first();if(!it)return json({error:"Question unavailable"},400);
     const norm=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," "),ok=norm(answer)===norm(it.expected_answer);
     await env.DB.prepare("UPDATE lesson_session_items SET answered=1,is_correct=?,user_answer=? WHERE id=?").bind(ok?1:0,answer,it.id).run();
@@ -461,7 +461,7 @@ async function api(request, env) {
     return json({correct:ok,expected:it.expected_answer,translation:w?.translation,example:w?.example_sentence,hearts:hearts?.hearts??5,feedback:ok?"Верно!":"Ошибка — это слово вернётся в повторение."});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/complete"){
-    const b=await request.json(),sid=String(b.session_id||""),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);
+    const b=await request.json(),sid=String(b.session_id||""),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);if(s.status==="completed")return json({ok:true,already_completed:true,xp:0,xp_awarded:0});if(s.status!=="active")return json({error:"Session is not active"},409);
     const left=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND answered=0").bind(sid).first();if(left?.n)return json({error:"Answer every question first"},400);
     const wrong=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND is_correct=0").bind(sid).first();
     if(wrong?.n){
