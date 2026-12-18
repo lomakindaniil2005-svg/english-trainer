@@ -317,6 +317,124 @@ async function api(request, env) {
   }
   const tgUser = auth.user;
   const user = await ensureUser(env.DB, tgUser);
+  // Mini App and Telegram share one pending pronunciation target per learner.
+  if (request.method === "GET" && url.pathname === "/api/pronunciation/next") {
+    const chatId = String(user.telegram_id);
+    let target = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,p.status,p.repetitions
+      FROM voice_sessions s JOIN vocabulary v ON v.id=s.vocabulary_id
+      LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=s.user_id
+      WHERE s.user_id=? AND s.chat_id=? AND s.status='pending'`).bind(user.id,chatId).first();
+    if (!target) {
+      target = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,p.status,p.repetitions
+        FROM vocabulary v LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
+        WHERE p.vocabulary_id IS NULL OR p.status='new' OR p.next_review_at <= datetime('now') OR (p.status='learning' AND p.next_review_at IS NULL)
+        ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at <= datetime('now') THEN 0
+                      WHEN p.status='learning' AND p.next_review_at IS NULL THEN 1 ELSE 2 END,
+                 COALESCE(v.unit_number,999999),v.id LIMIT 1`).bind(user.id).first();
+      if (target) {
+        await env.DB.prepare(`INSERT INTO voice_sessions(user_id,chat_id,vocabulary_id,status,attempt_count,updated_at)
+          VALUES(?,?,?,'pending',0,CURRENT_TIMESTAMP)
+          ON CONFLICT(user_id) DO UPDATE SET chat_id=excluded.chat_id,vocabulary_id=excluded.vocabulary_id,
+          status='pending',attempt_count=0,updated_at=CURRENT_TIMESTAMP`).bind(user.id,chatId,target.id).run();
+      }
+    }
+    return target ? json({done:false,word:target}) : json({done:true});
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/pronunciation/attempt") {
+    if (!env.AZURE_SPEECH_KEY || !env.AZURE_SPEECH_REGION) {
+      return json({error:"Фонетический движок пока недоступен. Совпадение текста Whisper не будет засчитано как правильное произношение."},503);
+    }
+    const form = await request.formData();
+    const vocabularyId = Number(form.get("vocabulary_id"));
+    const audioFile = form.get("audio");
+    if (!Number.isInteger(vocabularyId) || vocabularyId < 1 || !audioFile || typeof audioFile.arrayBuffer !== "function") {
+      return json({error:"Нужно выбрать слово и записать произношение."},400);
+    }
+    if (audioFile.size > 10 * 1024 * 1024) return json({error:"Запись слишком большая. Максимум 10 МБ."},413);
+    const session = await env.DB.prepare("SELECT vocabulary_id FROM voice_sessions WHERE user_id=? AND chat_id=? AND status='pending'")
+      .bind(user.id,String(user.telegram_id)).first();
+    if (!session || Number(session.vocabulary_id) !== vocabularyId) return json({error:"Это слово не является текущим. Обнови занятие и повтори текущее слово."},409);
+    const target = await env.DB.prepare("SELECT id,word FROM vocabulary WHERE id=?").bind(vocabularyId).first();
+    if (!target) return json({error:"Слово не найдено."},404);
+    let assessed;
+    try {
+      assessed = await assessPronunciation(env, await audioFile.arrayBuffer(), target.word, audioFile.type || "audio/wav");
+    } catch (error) {
+      return json({error:error.message || "Не удалось оценить произношение."},502);
+    }
+    const {best,scores} = assessed;
+    const accuracy = Number(scores.AccuracyScore ?? 0);
+    const completeness = Number(scores.CompletenessScore ?? 0);
+    const fluency = Number(scores.FluencyScore);
+    const prosody = Number(scores.ProsodyScore);
+    const overall = Number(scores.PronScore ?? scores.PronunciationScore ?? accuracy);
+    const passed = Number.isFinite(accuracy) && Number.isFinite(completeness) && accuracy >= 80 && completeness >= 90;
+    const transcript = String(best.Display ?? best.Lexical ?? "").slice(0,300);
+    const weakPhonemes = [];
+    for (const word of best.Words || []) {
+      const phonemes = [...(word.Phonemes || []), ...(word.Syllables || []).flatMap(x => x.Phonemes || [])];
+      for (const phoneme of phonemes) {
+        const value = Number(phoneme.PronunciationAssessment?.AccuracyScore);
+        if (Number.isFinite(value) && value < 75 && phoneme.Phoneme) {
+          weakPhonemes.push({phoneme:String(phoneme.Phoneme),score:Math.round(value)});
+        }
+      }
+    }
+    const feedback = passed
+      ? "Отлично! Звуки произнесены достаточно точно. Слово засчитано."
+      : accuracy < 80
+        ? "Пока есть неточности в отдельных звуках. Послушай образец и повтори медленнее."
+        : "Произнеси слово полностью, не обрывая окончание, и повтори.";
+    const assessmentJson = {
+      assessment_type:"azure_phoneme_assessment",
+      accuracy,completeness,
+      fluency:Number.isFinite(fluency)?fluency:null,
+      prosody:Number.isFinite(prosody)?prosody:null,
+      words:best.Words||[],weak_phonemes:weakPhonemes
+    };
+    await env.DB.prepare("INSERT INTO voice_attempts(user_id,vocabulary_id,transcript,pronunciation_score,feedback,assessment_json) VALUES(?,?,?,?,?,?)")
+      .bind(user.id,vocabularyId,transcript,Number.isFinite(overall)?overall:accuracy,feedback,JSON.stringify(assessmentJson)).run();
+    await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) VALUES(?,?,?,?)")
+      .bind(user.id,"pronunciation:"+vocabularyId+":"+Date.now(),"pronunciation:"+vocabularyId,passed?1:0).run();
+    const existing = await env.DB.prepare("SELECT status FROM user_word_progress WHERE user_id=? AND vocabulary_id=?")
+      .bind(user.id,vocabularyId).first();
+    if (passed) {
+      await env.DB.prepare("UPDATE voice_sessions SET status='completed',updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
+      await env.DB.prepare(`INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at)
+        VALUES(?,?,'learned',1,1,datetime('now','+1 day'),datetime('now'))
+        ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learned',
+        repetitions=user_word_progress.repetitions+1,correct_streak=user_word_progress.correct_streak+1,
+        next_review_at=datetime('now','+1 day'),last_reviewed_at=datetime('now')`).bind(user.id,vocabularyId).run();
+      await env.DB.prepare("INSERT OR IGNORE INTO daily_word_log(user_id,assignment_date,vocabulary_id) VALUES(?,date('now'),?)")
+        .bind(user.id,vocabularyId).run();
+      await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,date('now'),?,0)")
+        .bind(user.id,user.daily_word_goal||10).run();
+      await env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,(SELECT COUNT(*) FROM daily_word_log WHERE user_id=? AND assignment_date=date('now'))) WHERE user_id=? AND assignment_date=date('now')")
+        .bind(user.id,user.id).run();
+      if (existing?.status !== "learned") {
+        await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'pronunciation_passed',5,?)")
+          .bind(user.id,JSON.stringify({vocabulary_id:vocabularyId,score:overall,accuracy})).run();
+      }
+    } else {
+      await env.DB.prepare("UPDATE voice_sessions SET attempt_count=attempt_count+1,updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
+      await env.DB.prepare(`INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at)
+        VALUES(?,?,'learning',0,0,datetime('now','+10 minutes'),datetime('now'))
+        ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learning',correct_streak=0,
+        next_review_at=datetime('now','+10 minutes'),last_reviewed_at=datetime('now')`).bind(user.id,vocabularyId).run();
+    }
+    return json({
+      ok:true,passed,score:Math.round(Number.isFinite(overall)?overall:accuracy),
+      accuracy:Math.round(accuracy),completeness:Math.round(completeness),
+      fluency:Number.isFinite(fluency)?Math.round(fluency):null,
+      prosody:Number.isFinite(prosody)?Math.round(prosody):null,
+      transcript,expected:target.word,feedback,weak_phonemes:weakPhonemes,
+      assessment_type:"azure_phoneme_assessment",phoneme_assessment:true,
+      xp_awarded:passed&&existing?.status!=="learned"?5:0
+    });
+  }
+
+
   if (request.method === "GET" && url.pathname === "/api/bootstrap") {
     const progress = await env.DB.prepare("SELECT COUNT(*) AS learned FROM user_word_progress WHERE user_id = ? AND status IN ('learned','learning')").bind(user.id).first();
     const xp = await env.DB.prepare("SELECT COALESCE(SUM(xp_delta),0) AS xp FROM user_activity WHERE user_id = ?").bind(user.id).first();
@@ -499,123 +617,6 @@ async function api(request, env) {
       await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'word_learned',5,?)").bind(user.id,JSON.stringify({vocabulary_id:wordId})).run();
     }
     return json({ ok:true, xp_awarded: existing?.status === "learned" ? 0 : 5 });
-  }
-
-  // Mini App and Telegram share one pending pronunciation target per learner.
-  if (request.method === "GET" && url.pathname === "/api/pronunciation/next") {
-    const chatId = String(user.telegram_id);
-    let target = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,p.status,p.repetitions
-      FROM voice_sessions s JOIN vocabulary v ON v.id=s.vocabulary_id
-      LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=s.user_id
-      WHERE s.user_id=? AND s.chat_id=? AND s.status='pending'`).bind(user.id,chatId).first();
-    if (!target) {
-      target = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,p.status,p.repetitions
-        FROM vocabulary v LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
-        WHERE p.vocabulary_id IS NULL OR p.status='new' OR p.next_review_at <= datetime('now') OR (p.status='learning' AND p.next_review_at IS NULL)
-        ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at <= datetime('now') THEN 0
-                      WHEN p.status='learning' AND p.next_review_at IS NULL THEN 1 ELSE 2 END,
-                 COALESCE(v.unit_number,999999),v.id LIMIT 1`).bind(user.id).first();
-      if (target) {
-        await env.DB.prepare(`INSERT INTO voice_sessions(user_id,chat_id,vocabulary_id,status,attempt_count,updated_at)
-          VALUES(?,?,?,'pending',0,CURRENT_TIMESTAMP)
-          ON CONFLICT(user_id) DO UPDATE SET chat_id=excluded.chat_id,vocabulary_id=excluded.vocabulary_id,
-          status='pending',attempt_count=0,updated_at=CURRENT_TIMESTAMP`).bind(user.id,chatId,target.id).run();
-      }
-    }
-    return target ? json({done:false,word:target}) : json({done:true});
-  }
-
-  if (request.method === "POST" && url.pathname === "/api/pronunciation/attempt") {
-    if (!env.AZURE_SPEECH_KEY || !env.AZURE_SPEECH_REGION) {
-      return json({error:"Фонетический движок пока недоступен. Совпадение текста Whisper не будет засчитано как правильное произношение."},503);
-    }
-    const form = await request.formData();
-    const vocabularyId = Number(form.get("vocabulary_id"));
-    const audioFile = form.get("audio");
-    if (!Number.isInteger(vocabularyId) || vocabularyId < 1 || !audioFile || typeof audioFile.arrayBuffer !== "function") {
-      return json({error:"Нужно выбрать слово и записать произношение."},400);
-    }
-    if (audioFile.size > 10 * 1024 * 1024) return json({error:"Запись слишком большая. Максимум 10 МБ."},413);
-    const session = await env.DB.prepare("SELECT vocabulary_id FROM voice_sessions WHERE user_id=? AND chat_id=? AND status='pending'")
-      .bind(user.id,String(user.telegram_id)).first();
-    if (!session || Number(session.vocabulary_id) !== vocabularyId) return json({error:"Это слово не является текущим. Обнови занятие и повтори текущее слово."},409);
-    const target = await env.DB.prepare("SELECT id,word FROM vocabulary WHERE id=?").bind(vocabularyId).first();
-    if (!target) return json({error:"Слово не найдено."},404);
-    let assessed;
-    try {
-      assessed = await assessPronunciation(env, await audioFile.arrayBuffer(), target.word, audioFile.type || "audio/wav");
-    } catch (error) {
-      return json({error:error.message || "Не удалось оценить произношение."},502);
-    }
-    const {best,scores} = assessed;
-    const accuracy = Number(scores.AccuracyScore ?? 0);
-    const completeness = Number(scores.CompletenessScore ?? 0);
-    const fluency = Number(scores.FluencyScore);
-    const prosody = Number(scores.ProsodyScore);
-    const overall = Number(scores.PronScore ?? scores.PronunciationScore ?? accuracy);
-    const passed = Number.isFinite(accuracy) && Number.isFinite(completeness) && accuracy >= 80 && completeness >= 90;
-    const transcript = String(best.Display ?? best.Lexical ?? "").slice(0,300);
-    const weakPhonemes = [];
-    for (const word of best.Words || []) {
-      const phonemes = [...(word.Phonemes || []), ...(word.Syllables || []).flatMap(x => x.Phonemes || [])];
-      for (const phoneme of phonemes) {
-        const value = Number(phoneme.PronunciationAssessment?.AccuracyScore);
-        if (Number.isFinite(value) && value < 75 && phoneme.Phoneme) {
-          weakPhonemes.push({phoneme:String(phoneme.Phoneme),score:Math.round(value)});
-        }
-      }
-    }
-    const feedback = passed
-      ? "Отлично! Звуки произнесены достаточно точно. Слово засчитано."
-      : accuracy < 80
-        ? "Пока есть неточности в отдельных звуках. Послушай образец и повтори медленнее."
-        : "Произнеси слово полностью, не обрывая окончание, и повтори.";
-    const assessmentJson = {
-      assessment_type:"azure_phoneme_assessment",
-      accuracy,completeness,
-      fluency:Number.isFinite(fluency)?fluency:null,
-      prosody:Number.isFinite(prosody)?prosody:null,
-      words:best.Words||[],weak_phonemes:weakPhonemes
-    };
-    await env.DB.prepare("INSERT INTO voice_attempts(user_id,vocabulary_id,transcript,pronunciation_score,feedback,assessment_json) VALUES(?,?,?,?,?,?)")
-      .bind(user.id,vocabularyId,transcript,Number.isFinite(overall)?overall:accuracy,feedback,JSON.stringify(assessmentJson)).run();
-    await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) VALUES(?,?,?,?)")
-      .bind(user.id,"pronunciation:"+vocabularyId+":"+Date.now(),"pronunciation:"+vocabularyId,passed?1:0).run();
-    const existing = await env.DB.prepare("SELECT status FROM user_word_progress WHERE user_id=? AND vocabulary_id=?")
-      .bind(user.id,vocabularyId).first();
-    if (passed) {
-      await env.DB.prepare("UPDATE voice_sessions SET status='completed',updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
-      await env.DB.prepare(`INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at)
-        VALUES(?,?,'learned',1,1,datetime('now','+1 day'),datetime('now'))
-        ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learned',
-        repetitions=user_word_progress.repetitions+1,correct_streak=user_word_progress.correct_streak+1,
-        next_review_at=datetime('now','+1 day'),last_reviewed_at=datetime('now')`).bind(user.id,vocabularyId).run();
-      await env.DB.prepare("INSERT OR IGNORE INTO daily_word_log(user_id,assignment_date,vocabulary_id) VALUES(?,date('now'),?)")
-        .bind(user.id,vocabularyId).run();
-      await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,date('now'),?,0)")
-        .bind(user.id,user.daily_word_goal||10).run();
-      await env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,(SELECT COUNT(*) FROM daily_word_log WHERE user_id=? AND assignment_date=date('now'))) WHERE user_id=? AND assignment_date=date('now')")
-        .bind(user.id,user.id).run();
-      if (existing?.status !== "learned") {
-        await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'pronunciation_passed',5,?)")
-          .bind(user.id,JSON.stringify({vocabulary_id:vocabularyId,score:overall,accuracy})).run();
-      }
-    } else {
-      await env.DB.prepare("UPDATE voice_sessions SET attempt_count=attempt_count+1,updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
-      await env.DB.prepare(`INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at)
-        VALUES(?,?,'learning',0,0,datetime('now','+10 minutes'),datetime('now'))
-        ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learning',correct_streak=0,
-        next_review_at=datetime('now','+10 minutes'),last_reviewed_at=datetime('now')`).bind(user.id,vocabularyId).run();
-    }
-    return json({
-      ok:true,passed,score:Math.round(Number.isFinite(overall)?overall:accuracy),
-      accuracy:Math.round(accuracy),completeness:Math.round(completeness),
-      fluency:Number.isFinite(fluency)?Math.round(fluency):null,
-      prosody:Number.isFinite(prosody)?Math.round(prosody):null,
-      transcript,expected:target.word,feedback,weak_phonemes:weakPhonemes,
-      assessment_type:"azure_phoneme_assessment",phoneme_assessment:true,
-      xp_awarded:passed&&existing?.status!=="learned"?5:0
-    });
   }
 
   if (request.method === "POST" && url.pathname === "/api/voice/attempt") {
