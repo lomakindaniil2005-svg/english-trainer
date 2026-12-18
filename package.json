@@ -7,7 +7,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "db:local": "wrangler d1 execute english-trainer --local --file=./schema.sql",
-    "db:remote": "wrangler d1 execute english-trainer --remote --file=./schema.sql"
+    "db:remote": "wrangler d1 execute english-trainer --remote --file=./schema.sql",
+    "test:adaptive": "node --test worker/adaptive-learning.test.js"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
