@@ -10,8 +10,9 @@ Personal English vocabulary trainer for Telegram: daily learning goals, spaced r
 
 ## Current status
 - D1 database `english-trainer` is provisioned.
-- Initial Worker and Mini App implementation is being prepared.
-- Vocabulary import and speech scoring require provider credentials and source materials.
+- The Telegram Worker and Mini App are deployed; production uses Cloudflare D1.
+- The new voice-assessment and source-import changes are staged on a review branch and are not deployed.
+- Azure Speech credentials are required before phonetic voice scoring can run.
 
 ## Development
 Install Wrangler and deploy the Worker:
