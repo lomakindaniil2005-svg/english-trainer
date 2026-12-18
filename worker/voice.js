@@ -45,6 +45,40 @@ function encodeBase64(value) {
   return btoa(binary);
 }
 
+
+export async function transcribeWithCloudflare(env, audio) {
+  if (!env.AI) throw new Error("Cloudflare Workers AI не подключён к Worker (binding AI).");
+  const base64 = Buffer.from(audio).toString("base64");
+  const result = await env.AI.run("@cf/openai/whisper-large-v3-turbo", {
+    audio: base64,
+    task: "transcribe",
+    language: "en"
+  });
+  const transcript = String(result?.text || "").trim().slice(0, 500);
+  if (!transcript) throw new Error("Не удалось распознать речь. Запиши слово ещё раз.");
+  return transcript;
+}
+
+export function compareSpeechText(expectedText, actualText) {
+  const normalize = value => String(value || "").toLowerCase().normalize("NFKC")
+    .replace(/[^a-z0-9' -]/g, "").replace(/\s+/g, " ").trim();
+  const expected = normalize(expectedText);
+  const actual = normalize(actualText);
+  if (!expected || !actual) return { score: 0, expected, actual };
+  const previous = Array.from({ length: expected.length + 1 }, (_, i) => i);
+  let row;
+  for (let i = 1; i <= actual.length; i++) {
+    row = [i];
+    for (let j = 1; j <= expected.length; j++) {
+      row[j] = Math.min(row[j - 1] + 1, previous[j] + 1,
+        previous[j - 1] + (actual[i - 1] === expected[j - 1] ? 0 : 1));
+    }
+    for (let j = 0; j <= expected.length; j++) previous[j] = row[j];
+  }
+  const distance = previous[expected.length] || 0;
+  return { score: Math.max(0, Math.round((1 - distance / Math.max(1, expected.length, actual.length)) * 100)), expected, actual };
+}
+
 async function synthesizeVoice(env, text) {
   const config = requireSpeech(env);
   const safeText = String(text).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;" }[c]));
@@ -94,7 +128,8 @@ async function nextTarget(env, user) {
 
 export async function startVoiceSession(env, chatId, user) {
   try {
-    requireSpeech(env);
+    const azureReady = !!(env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION);
+    if (!azureReady && !env.AI) throw new Error("Голосовой тренажёр не подключён. Нужен Cloudflare Workers AI binding AI.");
     const target = await nextTarget(env, user);
     if (!target) {
       await sendMessage(env, chatId, "🎉 На сегодня голосовая практика завершена! Ты выполнил дневную цель или пока нет новых слов. Загляни завтра — продолжим.");
@@ -106,8 +141,12 @@ export async function startVoiceSession(env, chatId, user) {
       VALUES(?,?,?,'pending',0,CURRENT_TIMESTAMP)
       ON CONFLICT(user_id) DO UPDATE SET chat_id=excluded.chat_id,vocabulary_id=excluded.vocabulary_id,status='pending',attempt_count=0,updated_at=CURRENT_TIMESTAMP`)
       .bind(user.id,String(chatId),target.id).run();
-    await sendMessage(env, chatId, `🎧 <b>Слово для тренировки:</b> ${escapeHtml(target.word)}\n\nПослушай образец и отправь мне голосовое сообщение, произнеся это слово. Я оценю точность звуков, а не только распознанный текст.`);
-    await sendVoice(env, chatId, target.word);
+    const instruction = azureReady
+      ? "Послушай образец и отправь голосовое. Azure проверит фонемы и плавность речи."
+      : "Отправь голосовое. Whisper распознает сказанное и сравнит текст с заданием; точность отдельных звуков не измеряется.";
+    await sendMessage(env, chatId, `🎧 <b>Слово для тренировки:</b> ${escapeHtml(target.word)}\n\n${instruction}`);
+    if (azureReady) await sendVoice(env, chatId, target.word);
+    else await sendMessage(env, chatId, "🔊 Образец: " + escapeHtml(target.word) + "\nПока можно прослушать образец в приложении через кнопку «Прослушать».");
   } catch (error) {
     await sendMessage(env, chatId, `⚠️ Не удалось запустить голосовую практику. ${escapeHtml(error.message || "Попробуй позже.")}`);
   }
@@ -183,6 +222,28 @@ export async function processVoiceReply(env, message, user) {
   }
   try {
     const audio = await getTelegramVoice(env, message.voice.file_id);
+    if (!(env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION) && env.AI) {
+      const transcript = await transcribeWithCloudflare(env, audio);
+      const comparison = compareSpeechText(session.word, transcript);
+      const feedback = comparison.score >= 95
+        ? "Whisper распознал целевое слово. Это проверка совпадения текста, а не фонетическая оценка звуков."
+        : comparison.score >= 70
+          ? "Похоже, близко. Повтори медленнее и чётче. Проверка оценивает только распознанный текст."
+          : "Распознанный текст отличается от задания. Послушай образец в приложении и повтори.";
+      await env.DB.prepare("INSERT INTO voice_attempts(user_id,vocabulary_id,transcript,pronunciation_score,feedback,assessment_json) VALUES(?,?,?,?,?,?)")
+        .bind(user.id,session.vocabulary_id,transcript,comparison.score,feedback,JSON.stringify({assessment_type:"cloudflare_whisper_text_match",phoneme_assessment:false})).run();
+      await env.DB.prepare("UPDATE voice_sessions SET attempt_count=attempt_count+1,updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
+      await sendMessage(env,chatId,[
+        "🎙️ <b>Результат распознавания</b>",
+        "Совпадение текста: <b>" + comparison.score + "%</b>",
+        "Система услышала: <b>" + escapeHtml(transcript) + "</b>",
+        "Нужно произнести: <b>" + escapeHtml(session.word) + "</b>",
+        escapeHtml(feedback),
+        "",
+        "Важно: Whisper распознаёт речь, но не измеряет точность отдельных фонем, акцент или интонацию."
+      ].join("\n"));
+      return;
+    }
     const assessed = await assessPronunciation(env, audio, session.word);
     const { best, scores } = assessed;
     const accuracy = Number(scores.AccuracyScore ?? 0);
@@ -223,7 +284,7 @@ export async function processVoiceReply(env, message, user) {
     if (!passed) {
       lines.push("\nПопробуем ещё раз. Послушай образец и отправь новое голосовое.");
       await sendMessage(env,chatId,lines.join("\n"));
-      await sendVoice(env,chatId,session.word);
+      if (env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION) await sendVoice(env,chatId,session.word);
       return;
     }
 
