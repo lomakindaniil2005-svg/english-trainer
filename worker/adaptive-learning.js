@@ -72,6 +72,12 @@ function restoreLegacyCard(progress, now) {
   return card;
 }
 
+export function createInitialFsrsCard(now = new Date()) {
+  const card = createEmptyCard(now);
+  card.due = new Date(now.getTime() + 10 * 60 * 1000);
+  return serializeFsrsCard(card);
+}
+
 export function scheduleFsrsReview(progress, correct, now = new Date(), hintUsed = false) {
   const card = restoreLegacyCard(progress, now);
   // A correct answer after a hint is deliberately graded Hard. We do not infer
