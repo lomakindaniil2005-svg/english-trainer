@@ -144,7 +144,7 @@ export async function startVoiceSession(env, chatId, user) {
     const instruction = azureReady
       ? "Послушай образец и отправь голосовое. Azure проверит фонемы и плавность речи."
       : "Отправь голосовое. Whisper распознает сказанное и сравнит текст с заданием; точность отдельных звуков не измеряется.";
-    await sendMessage(env, chatId, `🎧 <b>Слово для тренировки:</b> ${escapeHtml(target.word)}\\n\\n${instruction}`);
+    await sendMessage(env, chatId, `🎧 <b>Слово для тренировки:</b> ${escapeHtml(target.word)}\n\n${instruction}`);
     if (azureReady) await sendVoice(env, chatId, target.word);
     else await sendMessage(env, chatId, "🔊 Образец: " + escapeHtml(target.word) + "\nПока можно прослушать образец в приложении через кнопку «Прослушать».");
   } catch (error) {
