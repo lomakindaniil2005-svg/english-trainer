@@ -105,10 +105,13 @@ async function api(request, env) {
   if (!tgUser) return json({ error: "Valid Telegram Mini App initData required" }, 401);
   const user = await ensureUser(env.DB, tgUser);
   if (request.method === "GET" && url.pathname === "/api/bootstrap") {
-    const progress = await env.DB.prepare("SELECT COUNT(*) AS learned FROM user_word_progress WHERE user_id = ? AND status='learned'").bind(user.id).first();
+    const progress = await env.DB.prepare("SELECT COUNT(*) AS learned FROM user_word_progress WHERE user_id = ? AND status IN ('learned','learning')").bind(user.id).first();
     const xp = await env.DB.prepare("SELECT COALESCE(SUM(xp_delta),0) AS xp FROM user_activity WHERE user_id = ?").bind(user.id).first();
     const due = await env.DB.prepare("SELECT COUNT(*) AS due FROM user_word_progress WHERE user_id = ? AND next_review_at <= datetime('now')").bind(user.id).first();
-    return json({ user, stats: { learned: progress?.learned || 0, xp: xp?.xp || 0, due: due?.due || 0 } });
+    await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
+    const hearts=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
+    const streak=await env.DB.prepare("SELECT current_streak,longest_streak FROM user_streaks WHERE user_id=?").bind(user.id).first();
+    return json({ user, stats: { learned: progress?.learned || 0, xp: xp?.xp || 0, due: due?.due || 0, hearts:hearts?.hearts??5, streak:streak?.current_streak||0 } });
   }
   if (request.method === "POST" && url.pathname === "/api/settings") {
     const body = await request.json();
@@ -151,12 +154,23 @@ async function api(request, env) {
   if (request.method === "GET" && url.pathname === "/api/path") {
     const rows=await env.DB.prepare("SELECT l.id,l.level,l.unit_number,l.title,l.description,COUNT(lw.vocabulary_id) word_count FROM lessons l LEFT JOIN lesson_words lw ON lw.lesson_id=l.id GROUP BY l.id ORDER BY l.sort_order,l.unit_number").all();
     const steps=[];
-    for(const l of rows.results||[]){const done=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_tests WHERE lesson_id=? AND user_id=? AND passed=1").bind(l.id,user.id).first();const learned=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_words lw JOIN user_word_progress p ON p.vocabulary_id=lw.vocabulary_id AND p.user_id=? AND p.status='learned' WHERE lw.lesson_id=?").bind(user.id,l.id).first();steps.push({id:l.id,unit_number:l.unit_number,title:l.title,word_count:l.word_count,learned:learned?.n||0,completed:(done?.n||0)>0,unlocked:steps.length===0||steps[steps.length-1].completed});}
-    return json({sections:[{level:"Intermediate",title:"English File — практический курс",steps}]});
+    for(const l of rows.results||[]){
+      const done=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_tests WHERE lesson_id=? AND user_id=? AND passed=1").bind(l.id,user.id).first();
+      const learned=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_words lw JOIN user_word_progress p ON p.vocabulary_id=lw.vocabulary_id AND p.user_id=? AND p.status='learned' WHERE lw.lesson_id=?").bind(user.id,l.id).first();
+      const types=await env.DB.prepare("SELECT step_type,title,sort_order FROM course_steps WHERE lesson_id=? ORDER BY sort_order").bind(l.id).all();
+      steps.push({id:l.id,unit_number:l.unit_number,title:l.title,word_count:l.word_count,learned:learned?.n||0,completed:(done?.n||0)>0,unlocked:steps.length===0||steps[steps.length-1].completed,activities:types.results||[]});
+    }
+    const hearts=await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
+    const h=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
+    const streak=await env.DB.prepare("SELECT current_streak,longest_streak FROM user_streaks WHERE user_id=?").bind(user.id).first();
+    return json({sections:[{level:"B1",title:"English File — практическая тропа",steps}],hearts:h?.hearts??5,streak:streak||{current_streak:0,longest_streak:0}});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/start"){
     const b=await request.json(),lid=Number(b.lesson_id),lesson=await env.DB.prepare("SELECT id,level,unit_number,title FROM lessons WHERE id=?").bind(lid).first();if(!lesson)return json({error:"Lesson not found"},404);
-    const rows=await env.DB.prepare("SELECT v.id,v.word,v.translation,v.example_sentence FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=? WHERE lw.lesson_id=? ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at<=datetime('now') THEN 0 ELSE 1 END,COALESCE(p.repetitions,0),RANDOM() LIMIT 12").bind(user.id,lid).all();
+    await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
+    const heart=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
+    if((heart?.hearts??5)<=0)return json({error:"No hearts left. Return to review tomorrow or restore hearts with a practice session."},429);
+    const rows=await env.DB.prepare("SELECT v.id,v.word,v.translation,v.example_sentence,v.example_translation,COALESCE(p.repetitions,0) repetitions,COALESCE(p.correct_streak,0) correct_streak,p.next_review_at,p.last_reviewed_at FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=? WHERE lw.lesson_id=? ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at<=datetime('now') THEN 0 WHEN p.vocabulary_id IS NULL THEN 1 ELSE 2 END,COALESCE(p.repetitions,0),RANDOM() LIMIT 12").bind(user.id,lid).all();
     if(!rows.results?.length)return json({error:"No words in this lesson"},400);
     const sid=crypto.randomUUID(),types=["recognize","word_bank","translate","cloze"];await env.DB.prepare("INSERT INTO lesson_sessions(id,user_id,lesson_id,step_type,total_questions) VALUES(?,?,?,'core',?)").bind(sid,user.id,lid,rows.results.length).run();
     const translations=rows.results.map(x=>x.translation);
@@ -171,12 +185,32 @@ async function api(request, env) {
     await env.DB.prepare("UPDATE lesson_session_items SET answered=1,is_correct=?,user_answer=? WHERE id=?").bind(ok?1:0,answer,it.id).run();
     if(!ok){const m=JSON.parse(s.mistakes_json||"[]");m.push({vocabulary_id:it.vocabulary_id});await env.DB.prepare("UPDATE lesson_sessions SET mistakes_json=? WHERE id=?").bind(JSON.stringify(m),sid).run();}
     await env.DB.prepare("UPDATE lesson_sessions SET correct_answers=correct_answers+? WHERE id=?").bind(ok?1:0,sid).run();
-    const w=await env.DB.prepare("SELECT translation,example_sentence FROM vocabulary WHERE id=?").bind(it.vocabulary_id).first();return json({correct:ok,expected:it.expected_answer,translation:w?.translation,example:w?.example_sentence,feedback:ok?"Верно!":"Ошибка — вернёмся к этому заданию в конце урока."});
+    const w=await env.DB.prepare("SELECT translation,example_sentence FROM vocabulary WHERE id=?").bind(it.vocabulary_id).first();
+    const prior=await env.DB.prepare("SELECT repetitions,correct_streak FROM user_word_progress WHERE user_id=? AND vocabulary_id=?").bind(user.id,it.vocabulary_id).first();
+    if(ok){
+      const reps=(prior?.repetitions||0)+1,streak=(prior?.correct_streak||0)+1;
+      const halfLifeHours=Math.min(720,Math.pow(2,0.6+0.55*reps+0.25*streak));
+      const intervalHours=Math.max(12,Math.round(halfLifeHours*0.415));
+      await env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at) VALUES(?,?,'learning',?,?,datetime('now','+'||?||' hours'),datetime('now')) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learning',repetitions=excluded.repetitions,correct_streak=excluded.correct_streak,next_review_at=excluded.next_review_at,last_reviewed_at=CURRENT_TIMESTAMP").bind(user.id,it.vocabulary_id,reps,streak,intervalHours).run();
+      await env.DB.prepare("UPDATE user_hearts SET hearts=MIN(5,hearts+0),updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
+    }else{
+      await env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at) VALUES(?,?,'learning',0,0,datetime('now','+10 minutes'),datetime('now')) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET correct_streak=0,next_review_at=datetime('now','+10 minutes'),last_reviewed_at=CURRENT_TIMESTAMP").bind(user.id,it.vocabulary_id).run();
+      await env.DB.prepare("UPDATE user_hearts SET hearts=MAX(0,hearts-1),updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
+    }
+    await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) VALUES(?,?,?,?)").bind(user.id,String(it.id),String(s.lesson_id)+':'+it.exercise_type,ok?1:0).run();
+    await env.DB.prepare("INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at) VALUES(?,?,?,1,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id,skill_key) DO UPDATE SET strength=MAX(0.05,MIN(0.99,user_skill_state.strength*0.8+?*0.2)),attempts=user_skill_state.attempts+1,correct=user_skill_state.correct+?,updated_at=CURRENT_TIMESTAMP").bind(user.id,String(s.lesson_id)+':'+it.exercise_type,ok?0.8:0.2,ok?1:0,ok?1:0.2,ok?1:0).run();
+    const hearts=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
+    return json({correct:ok,expected:it.expected_answer,translation:w?.translation,example:w?.example_sentence,hearts:hearts?.hearts??5,feedback:ok?"Верно!":"Ошибка — это слово вернётся в повторение."});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/complete"){
     const b=await request.json(),sid=String(b.session_id||""),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);
     const left=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND answered=0").bind(sid).first();if(left?.n)return json({error:"Answer every question first"},400);
-    const wrong=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND is_correct=0").bind(sid).first();if(wrong?.n)return json({ok:false,retry:wrong.n,score:s.correct_answers,total:s.total_questions,message:"Повтори ошибки, затем заверши урок."});
+    const wrong=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND is_correct=0").bind(sid).first();
+    if(wrong?.n){
+      await env.DB.prepare("UPDATE lesson_session_items SET answered=0,is_correct=NULL,user_answer=NULL WHERE session_id=? AND is_correct=0").bind(sid).run();
+      await env.DB.prepare("UPDATE lesson_sessions SET correct_answers=0,total_questions=(SELECT COUNT(*) FROM lesson_session_items WHERE session_id=?) WHERE id=?").bind(sid,sid).run();
+      return json({ok:false,retry:wrong.n,score:s.correct_answers,total:s.total_questions,message:"Ошибки возвращены в конец урока. Повтори их, чтобы завершить занятие."});
+    }
     const passed=s.correct_answers>=Math.ceil(s.total_questions*.75),xp=passed?20:5;await env.DB.prepare("UPDATE lesson_sessions SET status='completed',completed_at=CURRENT_TIMESTAMP WHERE id=?").bind(sid).run();await env.DB.prepare("INSERT INTO lesson_tests(lesson_id,user_id,score,total_questions,passed) VALUES(?,?,?,?,?)").bind(s.lesson_id,user.id,s.correct_answers,s.total_questions,passed?1:0).run();await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'lesson_completed',?,?)").bind(user.id,xp,JSON.stringify({lesson_id:s.lesson_id,score:s.correct_answers,total:s.total_questions})).run();return json({ok:true,passed,score:s.correct_answers,total:s.total_questions,xp});
   }
   if (request.method === "POST" && url.pathname === "/api/word-progress") {
