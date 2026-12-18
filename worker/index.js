@@ -267,7 +267,7 @@ async function handleWebhook(request, env) {
 }
 
 async function getNextCourseLesson(db,user) {
-  const levels=["A1","A2","B1","B2"];
+  const levels=["A1","A2","B1","B2","C1"];
   const requested=(user.current_level==="Intermediate"||user.current_level==="B1-B2")?"B1":(levels.includes(user.current_level)?user.current_level:"A1");
   const start=levels.indexOf(requested);
   for(const level of levels.slice(start)){
@@ -392,12 +392,12 @@ async function api(request, env) {
     return json({words:rows.results||[],target:limit,lesson:{id:lesson.id,title:lesson.title,level:lesson.level,unit_number:lesson.unit_number}});
   }
   if(request.method==="GET"&&url.pathname==="/api/placement/start"){
-    const bands=[["A1",4],["A2",4],["B1",5],["B2",5]],questions=[];
+    const bands=[["A1",4],["A2",4],["B1",5],["B2",5],["C1",4]],questions=[];
     for(const [level,count] of bands){
       const rows=await env.DB.prepare("SELECT id,word,translation FROM vocabulary WHERE level=? AND COALESCE(source,'') NOT LIKE 'Повторение%' ORDER BY RANDOM() LIMIT ?").bind(level,count).all();
       for(const w of rows.results||[]){
         let distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level=? AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(level,w.translation).all();
-        if((distractors.results||[]).length<3)distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level IN ('A2','B1','B2') AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(w.translation).all();
+        if((distractors.results||[]).length<3)distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level IN ('A2','B1','B2','C1') AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(w.translation).all();
         const options=[w.translation,...(distractors.results||[]).map(x=>x.translation)].filter((x,i,a)=>a.indexOf(x)===i).sort(()=>Math.random()-.5);
         questions.push({position:questions.length+1,level,prompt:"Выбери перевод слова: "+w.word,options,expected:w.translation,vocabulary_id:w.id});
       }
@@ -410,17 +410,17 @@ async function api(request, env) {
     const b=await request.json(),id=String(b.attempt_id||""),attempt=await env.DB.prepare("SELECT * FROM placement_attempts WHERE id=? AND user_id=? AND completed_at IS NULL").bind(id,user.id).first();
     if(!attempt)return json({error:"Placement attempt not found"},404);
     const qs=JSON.parse(attempt.questions_json),answers=Array.isArray(b.answers)?b.answers:[],normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," ");
-    const score={A1:{correct:0,total:0},A2:{correct:0,total:0},B1:{correct:0,total:0},B2:{correct:0,total:0}};
+    const score={A1:{correct:0,total:0},A2:{correct:0,total:0},B1:{correct:0,total:0},B2:{correct:0,total:0},C1:{correct:0,total:0}};
     for(const q of qs){const level=q.level==="Intermediate"?"B1":q.level;if(!score[level])continue;score[level].total++;const a=answers.find(x=>Number(x.position)===q.position);if(a&&normalize(a.answer)===normalize(q.expected))score[level].correct++;}
     const pass=(key,min)=>score[key].total>0&&score[key].correct>=min;
-    let level="A1";if(pass("A1",3))level="A2";if(pass("A1",3)&&pass("A2",3))level="B1";if(pass("A1",3)&&pass("A2",3)&&pass("B1",3)&&pass("B2",2))level="B2";
+    let level="A1";if(pass("A1",3))level="A2";if(pass("A1",3)&&pass("A2",3))level="B1";if(pass("A1",3)&&pass("A2",3)&&pass("B1",3)&&pass("B2",2))level="B2";if(pass("A1",3)&&pass("A2",3)&&pass("B1",3)&&pass("B2",2)&&pass("C1",2))level="C1";
     await env.DB.prepare("UPDATE users SET current_level=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(level,user.id).run();
     await env.DB.prepare("UPDATE placement_attempts SET result_json=?,completed_at=CURRENT_TIMESTAMP WHERE id=?").bind(JSON.stringify({level,score}),id).run();
     return json({ok:true,level,score,message:"Предварительный уровень определён по словарной диагностике. По мере занятий он будет уточняться."});
   }
   if (request.method === "GET" && url.pathname === "/api/path") {
-    const startOrder=({A1:1,A2:2,B1:3,Intermediate:3,"B1-B2":3,B2:4})[user.current_level]||1;
-    const levelOrder="CASE cefr_level WHEN 'A1' THEN 1 WHEN 'A2' THEN 2 WHEN 'B1' THEN 3 WHEN 'B1-B2' THEN 3 WHEN 'B2' THEN 4 ELSE 99 END";
+    const startOrder=({A1:1,A2:2,B1:3,Intermediate:3,"B1-B2":3,B2:4,C1:5})[user.current_level]||1;
+    const levelOrder="CASE cefr_level WHEN 'A1' THEN 1 WHEN 'A2' THEN 2 WHEN 'B1' THEN 3 WHEN 'B1-B2' THEN 3 WHEN 'B2' THEN 4 WHEN 'C1' THEN 5 ELSE 99 END";
     const sectionRows=await env.DB.prepare("SELECT id,title,cefr_level,sort_order FROM course_sections WHERE cefr_level<>'ARCHIVE' AND "+levelOrder+">=? ORDER BY "+levelOrder).bind(startOrder).all();
     const sections=[];let previousSectionCompleted=true;
     for(const section of sectionRows.results||[]){
