@@ -17,24 +17,78 @@ async function telegram(method, token, body) {
 }
 
 async function validateInitData(initData, botToken) {
-  if (!initData || !botToken) return null;
+  if (!botToken) return { ok: false, reason: "no_token" };
+  if (typeof initData !== "string" || !initData) {
+    return { ok: false, reason: "empty_init_data" };
+  }
+  if (/\s/.test(initData) || !initData.includes("=")) {
+    return { ok: false, reason: "bad_format" };
+  }
+
   const params = new URLSearchParams(initData);
   const hash = params.get("hash");
-  if (!hash) return null;
-  params.delete("hash");
-  const checkString = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join("\n");
-  const encoder = new TextEncoder();
-  const secretKey = await crypto.subtle.importKey("raw", encoder.encode(botToken), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const secret = await crypto.subtle.sign("HMAC", secretKey, encoder.encode("WebAppData"));
-  const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(checkString)));
-  const hex = [...signature].map(b => b.toString(16).padStart(2, "0")).join("");
-  if (hex !== hash) return null;
-  const authDate = Number(params.get("auth_date") || 0);
-  if (!authDate || Date.now() / 1000 - authDate > 86400) return null;
-  try { return JSON.parse(params.get("user") || "null"); } catch { return null; }
-}
+  if (!hash) return { ok: false, reason: "no_hash" };
+  if (!/^[a-f0-9]{64}$/i.test(hash)) {
+    return { ok: false, reason: "bad_format" };
+  }
 
+  const authDateRaw = params.get("auth_date");
+  if (!/^\d+$/.test(authDateRaw || "")) {
+    return { ok: false, reason: "bad_format" };
+  }
+
+  const encoder = new TextEncoder();
+  const webAppDataKey = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode("WebAppData"),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const secret = await crypto.subtle.sign(
+    "HMAC",
+    webAppDataKey,
+    encoder.encode(botToken)
+  );
+
+  // Telegram bot-token validation excludes only hash; signature stays in the check string.
+  params.delete("hash");
+  const checkString = [...params.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n");
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    secret,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, encoder.encode(checkString))
+  );
+  const hex = [...signature]
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+
+  if (hex !== hash.toLowerCase()) {
+    return { ok: false, reason: "bad_signature" };
+  }
+
+  const authDate = Number(authDateRaw);
+  const now = Math.floor(Date.now() / 1000);
+  if (authDate > now) return { ok: false, reason: "future_date" };
+  if (now - authDate > 86400) return { ok: false, reason: "expired" };
+
+  try {
+    const user = JSON.parse(params.get("user") || "null");
+    if (!user || !user.id) return { ok: false, reason: "bad_format" };
+    return { ok: true, user };
+  } catch {
+    return { ok: false, reason: "bad_format" };
+  }
+}
 async function ensureUser(db, tgUser, goal = 10) {
   const id = String(tgUser.id);
   await db.prepare(`INSERT INTO users (id, telegram_id, username, display_name, daily_word_goal)
@@ -125,9 +179,46 @@ async function handleWebhook(request, env) {
 
 async function api(request, env) {
   const url = new URL(request.url);
-  const initData = request.headers.get("authorization")?.replace(/^tma\s+/i, "") || url.searchParams.get("initData") || "";
-  const tgUser = await validateInitData(initData, env.TELEGRAM_BOT_TOKEN);
-  if (!tgUser) return json({ error: "Valid Telegram Mini App initData required" }, 401);
+  if (!env.TELEGRAM_BOT_TOKEN) {
+    return json({ error: "Telegram bot token is not configured", reason: "no_token" }, 503);
+  }
+
+  const authHeader = request.headers.get("authorization");
+  let initData;
+
+  if (authHeader === null) {
+    if (!url.searchParams.has("initData")) {
+      return json({ error: "Authorization header missing", reason: "no_header" }, 401);
+    }
+    initData = url.searchParams.get("initData") || "";
+  } else {
+    const value = authHeader.trim();
+    if (!value) {
+      return json({ error: "Empty initData", reason: "empty_init_data" }, 401);
+    }
+    if (/^tma(?:\s|$)/i.test(value)) {
+      initData = value.replace(/^tma\s*/i, "").trim();
+    } else if (/\s/.test(value)) {
+      return json({ error: "Invalid authorization format", reason: "bad_format" }, 400);
+    } else {
+      initData = value;
+    }
+  }
+
+  if (!initData) {
+    return json({ error: "Empty initData", reason: "empty_init_data" }, 401);
+  }
+
+  const auth = await validateInitData(initData, env.TELEGRAM_BOT_TOKEN);
+  if (!auth.ok) {
+    const status = auth.reason === "no_token" ? 503 :
+      auth.reason === "bad_format" ? 400 : 401;
+    return json({
+      error: "Telegram authorization failed",
+      reason: auth.reason
+    }, status);
+  }
+  const tgUser = auth.user;
   const user = await ensureUser(env.DB, tgUser);
   if (request.method === "GET" && url.pathname === "/api/bootstrap") {
     const progress = await env.DB.prepare("SELECT COUNT(*) AS learned FROM user_word_progress WHERE user_id = ? AND status IN ('learned','learning')").bind(user.id).first();
