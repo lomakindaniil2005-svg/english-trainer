@@ -146,31 +146,6 @@ async function sendMessage(env, chatId, text, replyMarkup) {
   await telegram("sendMessage", env.TELEGRAM_BOT_TOKEN, payload);
 }
 
-async function searchKnowledge(db, query, limit = 10) {
-  const clean = String(query || "").trim().slice(0, 120);
-  const terms = [...new Set(clean.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(x => x.length > 1))].slice(0, 6);
-  if (!terms.length) return [];
-  const variants = value => [...new Set([value.toLowerCase(), value.charAt(0).toUpperCase() + value.slice(1).toLowerCase(), value.toUpperCase()])];
-  const clauses = terms.map(() => {
-    const slots = "(content LIKE ? OR content LIKE ? OR content LIKE ? OR LOWER(content) LIKE ? OR document_title LIKE ? OR document_title LIKE ? OR document_title LIKE ? OR LOWER(document_title) LIKE ?)";
-    return slots;
-  });
-  const params = [];
-  for (const term of terms) {
-    const v = variants(term);
-    params.push(...v.map(x => "%" + x + "%"), "%" + term.toLowerCase() + "%", ...v.map(x => "%" + x + "%"), "%" + term.toLowerCase() + "%");
-  }
-  const phrase = variants(clean);
-  const rankParams = [...phrase.map(x => "%" + x + "%"), "%" + clean.toLowerCase() + "%"];
-  const sql = `SELECT source_key, document_title, page_start, page_end, content,
-      CASE WHEN content LIKE ? OR content LIKE ? OR content LIKE ? OR LOWER(content) LIKE ? THEN 0 ELSE 1 END AS exact_match
-    FROM knowledge_chunks
-    WHERE ${clauses.join(" AND ")}
-    ORDER BY exact_match ASC, document_title ASC, page_start ASC
-    LIMIT ?`;
-  const rows = await db.prepare(sql).bind(...rankParams, ...params, Math.max(1, Math.min(20, Number(limit) || 10))).all();
-  return rows.results || [];
-}
 
 function escapeTelegramHtml(value) {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -249,30 +224,11 @@ async function handleWebhook(request, env) {
     const body = (rows.results || []).map((row,i) => `${i+1}. ${row.display_name} — ${row.xp} XP`).join("\n");
     await sendMessage(env, message.chat.id, "🏆 <b>Рейтинг за 7 дней</b>\n\n" + (body || "Пока нет результатов. Начни заниматься, чтобы попасть в рейтинг!"));
   } else if (text.startsWith("/lessons")) {
-    const rows = await env.DB.prepare("SELECT unit_number,title,focus FROM curriculum_units WHERE source_key='english_file' ORDER BY unit_number").all();
-    const body = (rows.results || []).map(x => `<b>${x.unit_number}. ${x.title}</b>\n${x.focus}`).join("\n\n");
-    await sendMessage(env, message.chat.id, body || "Учебные блоки пока не добавлены.");
+    await sendMessage(env, message.chat.id, "Курс теперь выстроен последовательно. В приложении открой вкладку «Курс», а в Telegram нажми «Учиться» для ежедневной практики.");
   } else if (text.startsWith("/grammar")) {
-    const rows = await env.DB.prepare("SELECT title,level FROM grammar_topics ORDER BY id").all();
-    const body = (rows.results || []).map((x,i) => `${i+1}. ${x.title} (${x.level})`).join("\n");
-    await sendMessage(env, message.chat.id, "📘 Грамматические темы:\n" + (body || "Темы пока не добавлены."));
-  } else if (/^\/search(?:@\w+)?(?:\s|$)/i.test(text)) {
-    const query = text.replace(/^\/search(?:@\w+)?\s*/i, "").trim();
-    if (query.length < 2) {
-      await sendMessage(env, message.chat.id, "🔎 Напиши запрос после команды, например: <code>/search Present Simple</code> или <code>/search путешествия</code>.");
-    } else {
-      const results = await searchKnowledge(env.DB, query, 5);
-      if (!results.length) {
-        await sendMessage(env, message.chat.id, "По этому запросу в учебных материалах ничего не найдено. Попробуй другие слова.");
-      } else {
-        const body = results.map((item, index) => {
-          const page = item.page_start ? " · стр. " + item.page_start + (item.page_end && item.page_end !== item.page_start ? "–" + item.page_end : "") : "";
-          const snippet = String(item.content || "").replace(/\s+/g, " ").slice(0, 420);
-          return (index + 1) + ". <b>" + escapeTelegramHtml(item.document_title) + "</b>" + page + "\n" + escapeTelegramHtml(snippet);
-        }).join("\n\n");
-        await sendMessage(env, message.chat.id, "🔎 <b>Найдено в учебных материалах</b>\n\n" + body);
-      }
-    }
+    await sendMessage(env, message.chat.id, "Грамматика больше не отдельный каталог: короткое правило и примеры появляются внутри соответствующего урока.");
+  } else if (/^\\/search(?:@\\w+)?(?:\\s|$)/i.test(text)) {
+    await sendMessage(env, message.chat.id, "Поиск по библиотеке убран из ученического интерфейса. Нужные материалы встроены в последовательный курс.");
   } else if (text.startsWith("/study")) {
     const rows = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,v.example_sentence
       FROM vocabulary v LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
