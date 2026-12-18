@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { randomUUID } from "node:crypto";
 import { awardXp } from "../xp.js";
 
 const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -38,7 +39,7 @@ const DB = {
 };
 
 test("parallel lesson completion creates exactly one XP award and rollback mirror", { skip: !enabled }, async () => {
-  const suffix = crypto.randomUUID();
+  const suffix = randomUUID();
   const user = "test-user-" + suffix;
   const session = "test-session-" + suffix;
   await api([
@@ -77,7 +78,7 @@ test("parallel lesson completion creates exactly one XP award and rollback mirro
 });
 
 test("parallel Mini App and Telegram word completion share one award key", { skip: !enabled }, async () => {
-  const suffix = crypto.randomUUID();
+  const suffix = randomUUID();
   const user = "test-user-" + suffix;
   const word = Math.floor(Math.random() * 1_000_000_000) + 1;
   await api([
