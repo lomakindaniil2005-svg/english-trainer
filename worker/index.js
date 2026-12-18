@@ -227,7 +227,7 @@ async function handleWebhook(request, env) {
     await sendMessage(env, message.chat.id, "Курс теперь выстроен последовательно. В приложении открой вкладку «Курс», а в Telegram нажми «Учиться» для ежедневной практики.");
   } else if (text.startsWith("/grammar")) {
     await sendMessage(env, message.chat.id, "Грамматика больше не отдельный каталог: короткое правило и примеры появляются внутри соответствующего урока.");
-  } else if (/^\\/search(?:@\\w+)?(?:\\s|$)/i.test(text)) {
+  } else if (/^\/search(?:@\w+)?(?:\s|$)/i.test(text)) {
     await sendMessage(env, message.chat.id, "Поиск по библиотеке убран из ученического интерфейса. Нужные материалы встроены в последовательный курс.");
   } else if (text.startsWith("/study")) {
     const rows = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,v.example_sentence
