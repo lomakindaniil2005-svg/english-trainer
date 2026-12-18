@@ -1,7 +1,7 @@
 -- Durable Telegram review sessions. One answer can be claimed only once.
 CREATE TABLE IF NOT EXISTS telegram_review_sessions (
   session_id TEXT PRIMARY KEY,
-  user_id INTEGER NOT NULL,
+  user_id TEXT NOT NULL,
   chat_id TEXT NOT NULL,
   vocabulary_id INTEGER NOT NULL,
   expected_answer TEXT NOT NULL,
