@@ -34,7 +34,8 @@ jobs:
           console.log("app.js syntax OK");
           NODE
       - name: Run D1 XP integration tests when credentials are configured
-        run: node --test worker/tests/learning-memory.test.mjs
+        run: |
+          node --test worker/tests/learning-memory.test.mjs
           node --test worker/tests/xp-awards.integration.mjs
       - name: Check embedded pronunciation module
         run: |
