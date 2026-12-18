@@ -388,11 +388,12 @@ async function api(request, env) {
     return json({ok:true,level,score,message:"Предварительный уровень определён по словарной диагностике. По мере занятий он будет уточняться."});
   }
   if (request.method === "GET" && url.pathname === "/api/path") {
-    const startOrder=({A1:1,A2:2,B1:3,B2:4,Intermediate:4})[user.current_level]||1;
+    const startOrder=({A1:1,A2:2,B1:3,B2:4,Intermediate:3,"B1-B2":3})[user.current_level]||1;
     const sectionRows=await env.DB.prepare("SELECT id,title,cefr_level,sort_order FROM course_sections WHERE sort_order>=? ORDER BY sort_order").bind(startOrder).all();
     const sections=[];let previousSectionCompleted=true;
     for(const section of sectionRows.results||[]){
       const rows=await env.DB.prepare("SELECT l.id,l.level,l.unit_number,l.title,l.description,COUNT(DISTINCT lw.vocabulary_id) word_count,COUNT(DISTINCT lgt.grammar_topic_id) grammar_count FROM course_steps cs JOIN lessons l ON l.id=cs.lesson_id LEFT JOIN lesson_words lw ON lw.lesson_id=l.id LEFT JOIN lesson_grammar_topics lgt ON lgt.lesson_id=l.id WHERE cs.section_id=? GROUP BY l.id ORDER BY l.sort_order,l.unit_number").bind(section.id).all();
+      if(!(rows.results||[]).length) continue;
       const steps=[];let previousLessonCompleted=previousSectionCompleted;
       for(const l of rows.results||[]){
         const done=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_tests WHERE lesson_id=? AND user_id=? AND passed=1").bind(l.id,user.id).first();
