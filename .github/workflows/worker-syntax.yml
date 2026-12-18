@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "worker/**"
+      - "web/**"
+      - "scripts/**"
       - ".github/workflows/worker-syntax.yml"
 
 jobs:
@@ -20,19 +22,12 @@ jobs:
           node --input-type=module --check < worker/voice.js
           node --input-type=module --check < worker/xp.js
           node --input-type=module --check < worker/learning.js
+          node --input-type=module --check < worker/session.js
+          node --input-type=module --check < worker/session.test.js
           node --input-type=module --check < worker/tests/learning-memory.test.mjs
           node --input-type=module --check < worker/tests/xp-awards.integration.mjs
-      - name: Check embedded Mini App JavaScript
-        run: |
-          node --input-type=module <<'NODE'
-          import fs from "node:fs";
-          import vm from "node:vm";
-          const source = fs.readFileSync("worker/index.js", "utf8");
-          const match = source.match(/"\/app\.js":("(?:\\.|[^"\\])*")/s);
-          if (!match) throw new Error("Could not isolate embedded app.js");
-          new vm.Script(JSON.parse(match[1]), { filename: "app.js" });
-          console.log("app.js syntax OK");
-          NODE
+      - name: Check Mini App JavaScript
+        run: node --check web/app.js
       - name: Run D1 XP integration tests when credentials are configured
         run: |
           node --test worker/tests/learning-memory.test.mjs
