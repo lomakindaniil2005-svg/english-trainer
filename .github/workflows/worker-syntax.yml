@@ -28,7 +28,7 @@ jobs:
           import fs from "node:fs";
           import vm from "node:vm";
           const source = fs.readFileSync("worker/index.js", "utf8");
-          const match = source.match(/"\\/app\\.js":("(?:\\\\.|[^"\\\\])*")/s);
+          const match = source.match(/"\/app\.js":("(?:\\.|[^"\\])*")/s);
           if (!match) throw new Error("Could not isolate embedded app.js");
           new vm.Script(JSON.parse(match[1]), { filename: "app.js" });
           console.log("app.js syntax OK");
