@@ -485,13 +485,16 @@ async function api(request, env) {
     const word = await env.DB.prepare("SELECT id FROM vocabulary WHERE id=?").bind(wordId).first();
     if (!word) return json({ error: "Word not found" }, 404);
     const existing = await env.DB.prepare("SELECT status FROM user_word_progress WHERE user_id=? AND vocabulary_id=?").bind(user.id,wordId).first();
-    await env.DB.prepare(`INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at)
-      VALUES(?,?,'learned',1,1,datetime('now','+1 day'),datetime('now'))
-      ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learned',repetitions=user_word_progress.repetitions+1,correct_streak=user_word_progress.correct_streak+1,next_review_at=datetime('now','+1 day'),last_reviewed_at=datetime('now')`).bind(user.id,wordId).run();
-    if (existing?.status !== "learned") {
+    const shouldAward = !existing || existing.status === "new";
+    if (!existing) {
+      await env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at,fsrs_state_json,scheduler_version) VALUES(?,?,'learning',0,0,datetime('now','+10 minutes'),CURRENT_TIMESTAMP,?,?)").bind(user.id,wordId,createInitialFsrsCard(new Date()),fsrsModelVersion).run();
+    } else if (existing.status === "new") {
+      await env.DB.prepare("UPDATE user_word_progress SET status='learning',next_review_at=datetime('now','+10 minutes'),last_reviewed_at=CURRENT_TIMESTAMP,fsrs_state_json=?,scheduler_version=? WHERE user_id=? AND vocabulary_id=? AND status='new'").bind(createInitialFsrsCard(new Date()),fsrsModelVersion,user.id,wordId).run();
+    }
+    if (shouldAward) {
       await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'word_learned',5,?)").bind(user.id,JSON.stringify({vocabulary_id:wordId})).run();
     }
-    return json({ ok:true, xp_awarded: existing?.status === "learned" ? 0 : 5 });
+    return json({ ok:true, xp_awarded: shouldAward ? 5 : 0 });
   }
 
   if (request.method === "POST" && url.pathname === "/api/voice/attempt") {
