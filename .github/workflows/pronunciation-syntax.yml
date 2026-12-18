@@ -1,0 +1,31 @@
+name: Pronunciation syntax checks
+
+on:
+  pull_request:
+    paths:
+      - "worker/**"
+      - ".github/workflows/pronunciation-syntax.yml"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Worker modules
+        run: |
+          node --input-type=module --check < worker/index.js
+          node --input-type=module --check < worker/voice.js
+      - name: Check embedded browser module
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          import vm from "node:vm";
+          const source = fs.readFileSync("worker/index.js", "utf8");
+          const match = source.match(/STATIC_FILES\["\\/pronunciation\\.js"\] = ("(?:\\\\.|[^"\\\\])*");/);
+          if (!match) throw new Error("Embedded pronunciation.js asset was not found");
+          new vm.Script(JSON.parse(match[1]), { filename: "pronunciation.js" });
+          console.log("pronunciation.js syntax OK");
+          NODE
