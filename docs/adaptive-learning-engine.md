@@ -230,7 +230,7 @@ Implemented in this branch:
 Not yet done:
 - The migration has not been run against live D1.
 - GitHub Actions passed the adaptive unit tests and Cloudflare Worker bundle dry-run; a deployed Worker runtime and staging-D1 integration test are still pending.
-- Telegram and Mini App flows have not been end-to-end tested against this branch.
+- Telegram and Mini App flows have not yet been end-to-end tested against a staging D1 and live Telegram bot.
 - The Mini App records per-question response time and sends it with each answer; response time is stored for later calibration, but is not yet used to infer FSRS grades.
 - Birdbrain-style item difficulty is currently a conservative exercise-type prior, not a trained model. The model must be calibrated from clean review logs before any claim of personalization quality.
 - No production deployment has occurred.
@@ -240,7 +240,7 @@ Live D1 was inspected read-only: `user_word_progress` currently has 40 rows (5 w
 
 ### Interface coverage boundary
 
-The current FSRS scheduling integration is called by the Mini App lesson-session answer endpoint. The native Telegram `/study` command still sends a daily word list and does not yet create graded recall events; Telegram voice replies are pronunciation attempts, not vocabulary-recall grades. The shared scheduler module is ready to be called from those flows, but native Telegram review-session integration is a separate follow-up and must be completed before claiming identical adaptive lesson behavior in both interfaces.
+The FSRS scheduling integration is called by the Mini App lesson-session answer endpoint and the native Telegram `/study` review-session handler. Both update the same learner word state through the shared scheduler. The interfaces intentionally offer different exercise formats. Telegram voice replies remain pronunciation attempts, not vocabulary-recall grades. Staging and end-to-end validation are still required before rollout.
 
 ## Telegram integration update — 2026-12-18
 
