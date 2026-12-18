@@ -226,3 +226,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
 .tagline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .level-chip{display:inline-flex;align-items:center;padding:5px 9px;border-radius:999px;background:#e8f4eb;color:#176b4d;font-size:10px;font-weight:900;letter-spacing:.7px;border:1px solid #d5e9d9}
+
+.demo-banner{display:flex;align-items:center;gap:10px;padding:12px 15px;margin:0 0 12px;border:1px solid #e8d69c;border-radius:15px;background:#fff8df;color:#73591a;font-size:12px;line-height:1.45}
+.demo-banner b{white-space:nowrap;letter-spacing:.6px}
+.demo-banner span{color:#7b6c48}
+.demo-progress{height:7px;overflow:hidden;border-radius:9px;background:#e8eee8;margin:8px 0 19px}
+.demo-progress span{display:block;height:100%;border-radius:9px;background:#23845f;transition:width .2s ease}
+.answer-options button.demo-correct{border-color:#23845f;background:#eaf5ee;color:#176b4d}
+.answer-options button.demo-wrong{border-color:#d9877a;background:#fff1ef;color:#9a453b}
+.answer-options button:disabled{opacity:1}
