@@ -103,6 +103,33 @@ async function validateInitData(initData, botToken) {
     return { ok: false, reason: "bad_format" };
   }
 }
+function getUserLocalDate(user, defaultTimezone) {
+  const timezone = user.timezone || defaultTimezone;
+  if (!timezone) throw new Error("DEFAULT_TIMEZONE is not configured");
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).formatToParts(new Date());
+  const part = key => parts.find(x => x.type === key)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+async function syncDailyAssignmentTarget(db, user, goal, defaultTimezone) {
+  const date = getUserLocalDate(user, defaultTimezone);
+  await db.prepare(`
+    INSERT OR IGNORE INTO daily_assignments
+      (user_id, assignment_date, words_target, words_completed)
+    VALUES (?, ?, ?, 0)
+  `).bind(user.id, date, goal).run();
+  await db.prepare(`
+    UPDATE daily_assignments
+    SET words_target = ?
+    WHERE user_id = ? AND assignment_date = ?
+  `).bind(goal, user.id, date).run();
+}
+
 async function ensureUser(db, tgUser, goal = 10) {
   const id = String(tgUser.id);
   await db.prepare(`INSERT INTO users (id, telegram_id, username, display_name, daily_word_goal)
@@ -213,6 +240,7 @@ async function handleWebhook(request, env) {
       await sendMessage(env, message.chat.id, "Укажи цель от 3 до 100 слов: /goal 10");
     } else {
       await env.DB.prepare("UPDATE users SET daily_word_goal = ?, updated_at=CURRENT_TIMESTAMP WHERE id = ?").bind(goal, user.id).run();
+      await syncDailyAssignmentTarget(env.DB, user, goal, env.DEFAULT_TIMEZONE);
       await sendMessage(env, message.chat.id, `Готово! Новая цель — ${goal} слов в день. 🎯`);
     }
   } else if (text.startsWith("/progress")) {
@@ -313,11 +341,12 @@ async function api(request, env) {
   const tgUser = auth.user;
   const user = await ensureUser(env.DB, tgUser);
   if (request.method === "GET" && url.pathname === "/api/bootstrap") {
+    const dailyDate = getUserLocalDate(user, env.DEFAULT_TIMEZONE);
     const progress = await env.DB.prepare("SELECT COUNT(*) AS learned FROM user_word_progress WHERE user_id = ? AND status IN ('learned','learning')").bind(user.id).first();
     const xp = await env.DB.prepare("SELECT COALESCE(SUM(xp_delta),0) AS xp FROM user_activity WHERE user_id = ?").bind(user.id).first();
     const due = await env.DB.prepare("SELECT COUNT(*) AS due FROM user_word_progress WHERE user_id = ? AND next_review_at <= datetime('now')").bind(user.id).first();
-    await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,date('now'),?,0)").bind(user.id,user.daily_word_goal).run();
-    const daily = await env.DB.prepare("SELECT words_completed,words_target FROM daily_assignments WHERE user_id=? AND assignment_date=date('now')").bind(user.id).first();
+    await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,?,?,0)").bind(user.id,dailyDate,user.daily_word_goal).run();
+    const daily = await env.DB.prepare("SELECT words_completed,words_target FROM daily_assignments WHERE user_id=? AND assignment_date=?").bind(user.id,dailyDate).first();
     await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
     const hearts=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
     const streak=await env.DB.prepare("SELECT current_streak,longest_streak FROM user_streaks WHERE user_id=?").bind(user.id).first();
@@ -330,6 +359,7 @@ async function api(request, env) {
     const enabled = body.reminder_enabled === false ? 0 : 1;
     const time = typeof body.reminder_time === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(body.reminder_time) ? body.reminder_time : user.reminder_time;
     await env.DB.prepare("UPDATE users SET daily_word_goal=?, reminder_enabled=?, reminder_time=?, updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(goal, enabled, time, user.id).run();
+    await syncDailyAssignmentTarget(env.DB, user, goal, env.DEFAULT_TIMEZONE);
     return json({ ok: true });
   }
   if (request.method === "GET" && url.pathname === "/api/leaderboard") {
@@ -482,9 +512,10 @@ async function api(request, env) {
     if(!award.awarded)return json({ok:true,already_completed:true,xp:0,xp_awarded:0});
     await env.DB.prepare("INSERT INTO lesson_tests(lesson_id,user_id,score,total_questions,passed) VALUES(?,?,?,?,?)").bind(s.lesson_id,user.id,score,total,passed?1:0).run();
     await env.DB.prepare("INSERT INTO user_streaks(user_id,current_streak,longest_streak,last_activity_date) VALUES(?,1,1,date('now')) ON CONFLICT(user_id) DO UPDATE SET current_streak=CASE WHEN user_streaks.last_activity_date=date('now') THEN user_streaks.current_streak WHEN user_streaks.last_activity_date=date('now','-1 day') THEN user_streaks.current_streak+1 ELSE 1 END,longest_streak=MAX(user_streaks.longest_streak,CASE WHEN user_streaks.last_activity_date=date('now') THEN user_streaks.current_streak WHEN user_streaks.last_activity_date=date('now','-1 day') THEN user_streaks.current_streak+1 ELSE 1 END),last_activity_date=date('now')").bind(user.id).run();
-    await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,date('now'),?,0)").bind(user.id,user.daily_word_goal).run();
-    await env.DB.prepare("INSERT OR IGNORE INTO daily_word_log(user_id,assignment_date,vocabulary_id) SELECT ?,date('now'),vocabulary_id FROM lesson_session_items WHERE session_id=?").bind(user.id,sid).run();
-    await env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,(SELECT COUNT(*) FROM daily_word_log WHERE user_id=? AND assignment_date=date('now'))) WHERE user_id=? AND assignment_date=date('now')").bind(user.id,user.id).run();
+    const dailyDate = getUserLocalDate(user, env.DEFAULT_TIMEZONE);
+    await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,?,?,0)").bind(user.id,dailyDate,user.daily_word_goal).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO daily_word_log(user_id,assignment_date,vocabulary_id) SELECT ?,?,vocabulary_id FROM lesson_session_items WHERE session_id=?").bind(user.id,dailyDate,sid).run();
+    await env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,(SELECT COUNT(*) FROM daily_word_log WHERE user_id=? AND assignment_date=?)) WHERE user_id=? AND assignment_date=?").bind(user.id,dailyDate,user.id,dailyDate).run();
     return json({ok:true,passed,score,total,xp:award.xp_awarded,xp_awarded:award.xp_awarded});
   }
   if (request.method === "POST" && url.pathname === "/api/word-progress") {
