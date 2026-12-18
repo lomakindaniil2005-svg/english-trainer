@@ -144,7 +144,7 @@ async function api(request, env) {
     const q=(url.searchParams.get("q")||"").trim().slice(0,100);
     if(q.length<2)return json({results:[]});
     const pattern="%"+q+"%";
-    const rows=await env.DB.prepare("SELECT source_key,document_title,content FROM knowledge_chunks WHERE content LIKE ? OR document_title LIKE ? ORDER BY CASE WHEN document_title LIKE ? THEN 0 ELSE 1 END,chunk_index LIMIT 15").bind(pattern,pattern,pattern).all();
+    const rows=await env.DB.prepare("SELECT source_key,document_title,content FROM (SELECT source_key,document_title,content,0 rank FROM knowledge_chunks WHERE content LIKE ? OR document_title LIKE ? UNION ALL SELECT 'vocabulary' source_key,'Слово: '||word||' — '||translation document_title,COALESCE(transcription,'')||CASE WHEN example_sentence IS NOT NULL THEN ' · '||example_sentence ELSE '' END content,1 rank FROM vocabulary WHERE word LIKE ? OR translation LIKE ? OR example_sentence LIKE ? UNION ALL SELECT source_key,document_title,prompt||CASE WHEN expected_answer IS NOT NULL THEN ' → '||expected_answer ELSE '' END content,2 rank FROM exercise_bank WHERE prompt LIKE ? OR expected_answer LIKE ?) ORDER BY rank,document_title LIMIT 20").bind(pattern,pattern,pattern,pattern,pattern,pattern,pattern).all();
     return json({query:q,results:(rows.results||[]).map(x=>({...x,content:String(x.content||"").slice(0,1800)}))});
   }
   if (request.method === "GET" && url.pathname === "/api/lessons") {
