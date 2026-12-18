@@ -445,20 +445,18 @@ async function api(request, env) {
     await env.DB.prepare("UPDATE lesson_sessions SET correct_answers=correct_answers+? WHERE id=?").bind(ok?1:0,sid).run();
     const w=await env.DB.prepare("SELECT translation,example_sentence FROM vocabulary WHERE id=?").bind(it.vocabulary_id).first();
     const prior=await env.DB.prepare("SELECT * FROM user_word_progress WHERE user_id=? AND vocabulary_id=?").bind(user.id,it.vocabulary_id).first();
-    if(ok){
-      const reps=(prior?.repetitions||0)+1,streak=(prior?.correct_streak||0)+1;
-      const halfLifeHours=Math.min(720,Math.pow(2,0.6+0.55*reps+0.25*streak));
-      const intervalHours=Math.max(12,Math.round(halfLifeHours*0.415));
-      await env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at) VALUES(?,?,'learning',?,?,datetime('now','+'||?||' hours'),datetime('now')) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learning',repetitions=excluded.repetitions,correct_streak=excluded.correct_streak,next_review_at=excluded.next_review_at,last_reviewed_at=CURRENT_TIMESTAMP").bind(user.id,it.vocabulary_id,reps,streak,intervalHours).run();
-      await env.DB.prepare("UPDATE user_hearts SET hearts=MIN(5,hearts+0),updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
-    }else{
-      await env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at) VALUES(?,?,'learning',0,0,datetime('now','+10 minutes'),datetime('now')) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET correct_streak=0,next_review_at=datetime('now','+10 minutes'),last_reviewed_at=CURRENT_TIMESTAMP").bind(user.id,it.vocabulary_id).run();
-      await env.DB.prepare("UPDATE user_hearts SET hearts=MAX(0,hearts-1),updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
-    }
-    await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) VALUES(?,?,?,?)").bind(user.id,String(it.id),"word:"+it.vocabulary_id,ok?1:0).run();
-    await env.DB.prepare("INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at) VALUES(?,?,?,1,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id,skill_key) DO UPDATE SET strength=MAX(0.05,MIN(0.99,user_skill_state.strength*0.8+?*0.2)),attempts=user_skill_state.attempts+1,correct=user_skill_state.correct+?,updated_at=CURRENT_TIMESTAMP").bind(user.id,"word:"+it.vocabulary_id,ok?0.8:0.2,ok?1:0,ok?1:0.2,ok?1:0).run();
+    const scheduled=scheduleFsrsReview(prior,ok,new Date(),hintUsed);
+    const reps=(prior?.repetitions||0)+1,streak=ok?(prior?.correct_streak||0)+1:0;
+    const nextReviewAt=scheduled.nextReviewAt.toISOString().replace("T"," ").slice(0,19);
+    const progressStatus=scheduled.state===2?"learned":"learning";
+    await env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at,fsrs_state_json,scheduler_version) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP,?,?) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status=excluded.status,repetitions=excluded.repetitions,correct_streak=excluded.correct_streak,next_review_at=excluded.next_review_at,last_reviewed_at=CURRENT_TIMESTAMP,fsrs_state_json=excluded.fsrs_state_json,scheduler_version=excluded.scheduler_version").bind(user.id,it.vocabulary_id,progressStatus,reps,streak,nextReviewAt,scheduled.serialized,fsrsModelVersion).run();
+    if(ok) await env.DB.prepare("UPDATE user_hearts SET hearts=MIN(5,hearts+0),updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
+    else await env.DB.prepare("UPDATE user_hearts SET hearts=MAX(0,hearts-1),updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
+    await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct,response_ms,hint_used) VALUES(?,?,?,?,?,?)").bind(user.id,String(it.id),"word:"+it.vocabulary_id,ok?1:0,responseMs,hintUsed?1:0).run();
+    const correctValue=ok?1:0;
+    await env.DB.prepare("INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at) VALUES(?,?,?,1,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id,skill_key) DO UPDATE SET strength=(user_skill_state.correct+?+1.0)/(user_skill_state.attempts+3.0),attempts=user_skill_state.attempts+1,correct=user_skill_state.correct+?,updated_at=CURRENT_TIMESTAMP").bind(user.id,"word:"+it.vocabulary_id,(1+correctValue)/3,correctValue,correctValue,correctValue).run();
     const hearts=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
-    return json({correct:ok,expected:it.expected_answer,translation:w?.translation,example:w?.example_sentence,hearts:hearts?.hearts??5,feedback:ok?"Верно!":"Ошибка — это слово вернётся в повторение."});
+    return json({correct:ok,expected:it.expected_answer,translation:w?.translation,example:w?.example_sentence,hearts:hearts?.hearts??5,next_review_at:nextReviewAt,scheduler:fsrsModelVersion,feedback:ok?"Верно!":"Ошибка — это слово вернётся в повторение."});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/complete"){
     const b=await request.json(),sid=String(b.session_id||""),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);
