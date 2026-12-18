@@ -69,7 +69,8 @@ export async function startTelegramReview(env, chatId, user) {
     VALUES(?,?,?,?,?,?)`).bind(sessionId,user.id,String(chatId),target.id,target.translation,JSON.stringify(options)).run();
 
   const keyboard = { inline_keyboard: options.map((option,index)=>[{text:option,callback_data:`lr:${sessionId}:${index}`}]) };
-  const kind = target.next_review_at && target.next_review_at <= new Date().toISOString().replace("T"," ").slice(0,19) ? "🔁 Повторим слово" : "📚 Новое слово";
+  const dueAt = target.next_review_at ? new Date(String(target.next_review_at).replace(" ", "T") + (String(target.next_review_at).includes("Z") ? "" : "Z")) : null;
+  const kind = dueAt && !Number.isNaN(dueAt.getTime()) && dueAt.getTime() <= Date.now() ? "🔁 Повторим слово" : "📚 Новое слово";
   await sendMessage(env,chatId,`${kind}\n\nЧто означает <b>${escapeHtml(target.word)}</b>?`,keyboard);
 }
 
