@@ -453,7 +453,8 @@ async function api(request, env) {
     const b=await request.json(),sid=String(b.session_id||""),pos=Number(b.position),answer=String(b.answer||"").trim(),responseMs=Number.isFinite(Number(b.response_ms))?Math.max(0,Math.min(120000,Number(b.response_ms))):null,hintUsed=b.hint_used===true||b.hint_used===1,s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);
     const it=await env.DB.prepare("SELECT * FROM lesson_session_items WHERE session_id=? AND position=? AND answered=0").bind(sid,pos-1).first();if(!it)return json({error:"Question unavailable"},400);
     const norm=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," "),ok=norm(answer)===norm(it.expected_answer);
-    await env.DB.prepare("UPDATE lesson_session_items SET answered=1,is_correct=?,user_answer=? WHERE id=?").bind(ok?1:0,answer,it.id).run();
+    const claimed=await env.DB.prepare("UPDATE lesson_session_items SET answered=1,is_correct=?,user_answer=? WHERE id=? AND answered=0").bind(ok?1:0,answer,it.id).run();
+    if(!(claimed.meta?.changes>0))return json({error:"Question already answered"},409);
     if(!ok){const m=JSON.parse(s.mistakes_json||"[]");m.push({vocabulary_id:it.vocabulary_id});await env.DB.prepare("UPDATE lesson_sessions SET mistakes_json=? WHERE id=?").bind(JSON.stringify(m),sid).run();}
     await env.DB.prepare("UPDATE lesson_sessions SET correct_answers=correct_answers+? WHERE id=?").bind(ok?1:0,sid).run();
     const w=await env.DB.prepare("SELECT translation,example_sentence FROM vocabulary WHERE id=?").bind(it.vocabulary_id).first();
