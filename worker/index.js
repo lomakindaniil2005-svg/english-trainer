@@ -301,7 +301,7 @@ export default {
         const message = completed >= target
           ? "🌟 Отличная работа! Дневная цель уже выполнена. Загляни на короткое повторение, чтобы закрепить слова."
           : "⏰ Время для английского!\n\nСегодня твоя цель — "+target+" слов. Выполнено: "+completed+"/"+target+".\n\nНачни занятие: /study";
-        await sendMessage(env,user.telegram_id,message);
+        await sendMessage(env,user.telegram_id,message,{inline_keyboard:[[{text:"Открыть тренажёр",web_app:{url:env.PUBLIC_APP_URL}}]]});
       } catch (error) {
         console.error("Daily reminder failed", user.id, error?.message || error);
       }
