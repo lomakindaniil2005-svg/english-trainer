@@ -141,7 +141,10 @@ export async function startVoiceSession(env, chatId, user) {
       VALUES(?,?,?,'pending',0,CURRENT_TIMESTAMP)
       ON CONFLICT(user_id) DO UPDATE SET chat_id=excluded.chat_id,vocabulary_id=excluded.vocabulary_id,status='pending',attempt_count=0,updated_at=CURRENT_TIMESTAMP`)
       .bind(user.id,String(chatId),target.id).run();
-    await sendMessage(env, chatId, `🎧 <b>Слово для тренировки:</b> ${escapeHtml(target.word)}\n\nПослушай образец и отправь мне голосовое сообщение, произнеся это слово. Я оценю точность звуков, а не только распознанный текст.`);
+    const instruction = azureReady
+      ? "Послушай образец и отправь голосовое. Azure проверит фонемы и плавность речи."
+      : "Отправь голосовое. Whisper распознает сказанное и сравнит текст с заданием; точность отдельных звуков не измеряется.";
+    await sendMessage(env, chatId, `🎧 <b>Слово для тренировки:</b> ${escapeHtml(target.word)}\\n\\n${instruction}`);
     if (azureReady) await sendVoice(env, chatId, target.word);
     else await sendMessage(env, chatId, "🔊 Образец: " + escapeHtml(target.word) + "\nПока можно прослушать образец в приложении через кнопку «Прослушать».");
   } catch (error) {
