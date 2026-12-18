@@ -16,3 +16,4 @@ jobs:
       - run: npm test
       - run: node --check worker/index.js
       - run: node --check worker/learning.js
+      - run: node --check worker/curriculum.js
