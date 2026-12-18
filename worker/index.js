@@ -205,7 +205,6 @@ async function handleWebhook(request, env) {
   if (text.startsWith("/start")) {
     const keyboard = {
       keyboard: [
-        [{ text: "📱 Открыть приложение", web_app: { url: env.PUBLIC_APP_URL } }],
         [{ text: "📚 Слова" }, { text: "🎙️ Голос" }, { text: "📊 Прогресс" }],
         [{ text: "🧭 Уроки" }, { text: "📘 Грамматика" }, { text: "🔎 Материалы" }],
         [{ text: "🎯 Цель" }, { text: "🏆 Рейтинг" }],
@@ -218,7 +217,7 @@ async function handleWebhook(request, env) {
     await telegram("setMyCommands", env.TELEGRAM_BOT_TOKEN, { commands: [{command:"start",description:"Открыть главное меню"},{command:"study",description:"Слова на сегодня"},{command:"voice",description:"Голосовая практика"},{command:"goal",description:"Изменить дневную цель"},{command:"progress",description:"Посмотреть прогресс"},{command:"lessons",description:"Учебные блоки"},{command:"grammar",description:"Грамматика"},{command:"search",description:"Поиск по учебникам и материалам"},{command:"leaderboard",description:"Рейтинг участников"},{command:"help",description:"Помощь"}] });
     await telegram("setMyDescription", env.TELEGRAM_BOT_TOKEN, { description:"Lera English — твой личный тренажёр английского. Учись каждый день: слова, грамматика, произношение, тесты, уровни и соревнование с другими участниками. Выбери свою цель и двигайся к свободному английскому небольшими шагами." });
     await telegram("setMyShortDescription", env.TELEGRAM_BOT_TOKEN, { short_description:"Английский каждый день: слова, произношение, грамматика и личный прогресс." });
-    if (env.PUBLIC_APP_URL) await telegram("setChatMenuButton", env.TELEGRAM_BOT_TOKEN, { chat_id: message.chat.id, menu_button:{type:"web_app",text:"Учиться",web_app:{url:env.PUBLIC_APP_URL}} });
+    await telegram("setChatMenuButton", env.TELEGRAM_BOT_TOKEN, { chat_id: message.chat.id, menu_button:{type:"default"} });
     await sendMessage(env, message.chat.id, `Привет, ${user.display_name}! 👋
 
 Добро пожаловать в <b>Lera English</b> — твой личный тренажёр английского.
@@ -594,7 +593,7 @@ export default {
         const message = completed >= target
           ? "🌟 Отличная работа! Дневная цель уже выполнена. Загляни на короткое повторение, чтобы закрепить слова."
           : "⏰ Время для английского!\n\nСегодня твоя цель — "+target+" слов. Выполнено: "+completed+"/"+target+".\n\nНачни занятие: /study";
-        await sendMessage(env,user.telegram_id,message,{inline_keyboard:[[{text:"Открыть тренажёр",web_app:{url:env.PUBLIC_APP_URL}}]]});
+        await sendMessage(env,user.telegram_id,message);
       } catch (error) {
         console.error("Daily reminder failed", user.id, error?.message || error);
       }
