@@ -502,12 +502,25 @@ async function api(request, env) {
   }
 
   if (request.method === "GET" && url.pathname === "/api/pronunciation/next") {
-    const target = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,p.status,p.repetitions
-      FROM vocabulary v LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
-      WHERE p.vocabulary_id IS NULL OR p.status='new' OR p.next_review_at <= datetime('now') OR (p.status='learning' AND p.next_review_at IS NULL)
-      ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at <= datetime('now') THEN 0
-                    WHEN p.status='learning' AND p.next_review_at IS NULL THEN 1 ELSE 2 END,
-               COALESCE(v.unit_number,999999),v.id LIMIT 1`).bind(user.id).first();
+    const chatId = String(user.telegram_id);
+    let target = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,p.status,p.repetitions
+      FROM voice_sessions s JOIN vocabulary v ON v.id=s.vocabulary_id
+      LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=s.user_id
+      WHERE s.user_id=? AND s.chat_id=? AND s.status='pending'`).bind(user.id,chatId).first();
+    if (!target) {
+      target = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,p.status,p.repetitions
+        FROM vocabulary v LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
+        WHERE p.vocabulary_id IS NULL OR p.status='new' OR p.next_review_at <= datetime('now') OR (p.status='learning' AND p.next_review_at IS NULL)
+        ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at <= datetime('now') THEN 0
+                      WHEN p.status='learning' AND p.next_review_at IS NULL THEN 1 ELSE 2 END,
+                 COALESCE(v.unit_number,999999),v.id LIMIT 1`).bind(user.id).first();
+      if (target) {
+        await env.DB.prepare(`INSERT INTO voice_sessions(user_id,chat_id,vocabulary_id,status,attempt_count,updated_at)
+          VALUES(?,?,?,'pending',0,CURRENT_TIMESTAMP)
+          ON CONFLICT(user_id) DO UPDATE SET chat_id=excluded.chat_id,vocabulary_id=excluded.vocabulary_id,
+          status='pending',attempt_count=0,updated_at=CURRENT_TIMESTAMP`).bind(user.id,chatId,target.id).run();
+      }
+    }
     return target ? json({done:false,word:target}) : json({done:true});
   }
 
@@ -522,6 +535,9 @@ async function api(request, env) {
       return json({error:"Нужно выбрать слово и записать произношение."},400);
     }
     if (audioFile.size > 10 * 1024 * 1024) return json({error:"Запись слишком большая. Максимум 10 МБ."},413);
+    const session = await env.DB.prepare("SELECT vocabulary_id FROM voice_sessions WHERE user_id=? AND chat_id=? AND status='pending'")
+      .bind(user.id,String(user.telegram_id)).first();
+    if (!session || Number(session.vocabulary_id) !== vocabularyId) return json({error:"Это слово не является текущим. Обнови занятие и повтори текущее слово."},409);
     const target = await env.DB.prepare("SELECT id,word FROM vocabulary WHERE id=?").bind(vocabularyId).first();
     if (!target) return json({error:"Слово не найдено."},404);
     let assessed;
@@ -567,6 +583,7 @@ async function api(request, env) {
     const existing = await env.DB.prepare("SELECT status FROM user_word_progress WHERE user_id=? AND vocabulary_id=?")
       .bind(user.id,vocabularyId).first();
     if (passed) {
+      await env.DB.prepare("UPDATE voice_sessions SET status='completed',updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
       await env.DB.prepare(`INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at)
         VALUES(?,?,'learned',1,1,datetime('now','+1 day'),datetime('now'))
         ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learned',
@@ -583,6 +600,7 @@ async function api(request, env) {
           .bind(user.id,JSON.stringify({vocabulary_id:vocabularyId,score:overall,accuracy})).run();
       }
     } else {
+      await env.DB.prepare("UPDATE voice_sessions SET attempt_count=attempt_count+1,updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
       await env.DB.prepare(`INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at)
         VALUES(?,?,'learning',0,0,datetime('now','+10 minutes'),datetime('now'))
         ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learning',correct_streak=0,
