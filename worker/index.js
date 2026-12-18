@@ -394,7 +394,7 @@ async function api(request, env) {
   if(request.method==="GET"&&url.pathname==="/api/placement/start"){
     const bands=[["A1",4],["A2",4],["B1",5],["B2",5]],questions=[];
     for(const [level,count] of bands){
-      const rows=await env.DB.prepare("SELECT id,word,translation FROM vocabulary WHERE level=? ORDER BY RANDOM() LIMIT ?").bind(level,count).all();
+      const rows=await env.DB.prepare("SELECT id,word,translation FROM vocabulary WHERE level=? AND COALESCE(source,'') NOT LIKE 'Повторение%' ORDER BY RANDOM() LIMIT ?").bind(level,count).all();
       for(const w of rows.results||[]){
         let distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level=? AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(level,w.translation).all();
         if((distractors.results||[]).length<3)distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level IN ('A2','B1','B2') AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(w.translation).all();
@@ -411,7 +411,7 @@ async function api(request, env) {
     if(!attempt)return json({error:"Placement attempt not found"},404);
     const qs=JSON.parse(attempt.questions_json),answers=Array.isArray(b.answers)?b.answers:[],normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," ");
     const score={A1:{correct:0,total:0},A2:{correct:0,total:0},B1:{correct:0,total:0},B2:{correct:0,total:0}};
-    for(const q of qs){score[q.level].total++;const a=answers.find(x=>Number(x.position)===q.position);if(a&&normalize(a.answer)===normalize(q.expected))score[q.level].correct++;}
+    for(const q of qs){const level=q.level==="Intermediate"?"B1":q.level;if(!score[level])continue;score[level].total++;const a=answers.find(x=>Number(x.position)===q.position);if(a&&normalize(a.answer)===normalize(q.expected))score[level].correct++;}
     const pass=(key,min)=>score[key].total>0&&score[key].correct>=min;
     let level="A1";if(pass("A1",3))level="A2";if(pass("A1",3)&&pass("A2",3))level="B1";if(pass("A1",3)&&pass("A2",3)&&pass("B1",3)&&pass("B2",2))level="B2";
     await env.DB.prepare("UPDATE users SET current_level=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(level,user.id).run();
