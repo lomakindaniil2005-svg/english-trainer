@@ -260,7 +260,8 @@ async function api(request, env) {
     await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'lesson_completed',?,?)").bind(user.id,xp,JSON.stringify({lesson_id:s.lesson_id,score,total})).run();
     await env.DB.prepare("INSERT INTO user_streaks(user_id,current_streak,longest_streak,last_activity_date) VALUES(?,1,1,date('now')) ON CONFLICT(user_id) DO UPDATE SET current_streak=CASE WHEN user_streaks.last_activity_date=date('now') THEN user_streaks.current_streak WHEN user_streaks.last_activity_date=date('now','-1 day') THEN user_streaks.current_streak+1 ELSE 1 END,longest_streak=MAX(user_streaks.longest_streak,CASE WHEN user_streaks.last_activity_date=date('now') THEN user_streaks.current_streak WHEN user_streaks.last_activity_date=date('now','-1 day') THEN user_streaks.current_streak+1 ELSE 1 END),last_activity_date=date('now')").bind(user.id).run();
     await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,date('now'),?,0)").bind(user.id,user.daily_word_goal).run();
-    await env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,words_completed+(SELECT COUNT(DISTINCT vocabulary_id) FROM lesson_session_items WHERE session_id=?)) WHERE user_id=? AND assignment_date=date('now')").bind(sid,user.id).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO daily_word_log(user_id,assignment_date,vocabulary_id) SELECT ?,date('now'),vocabulary_id FROM lesson_session_items WHERE session_id=?").bind(user.id,sid).run();
+    await env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,(SELECT COUNT(*) FROM daily_word_log WHERE user_id=? AND assignment_date=date('now'))) WHERE user_id=? AND assignment_date=date('now')").bind(user.id,user.id).run();
     return json({ok:true,passed,score,total,xp});
   }
   if (request.method === "POST" && url.pathname === "/api/word-progress") {
