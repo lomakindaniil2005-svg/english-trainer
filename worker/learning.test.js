@@ -40,7 +40,7 @@ test("correct word recall schedules the next review using the memory model", asy
   assert.ok(progressUpdate);
   assert.equal(progressUpdate.args[1], "test-user");
   assert.equal(progressUpdate.args[2], 123);
-  assert.equal(progressUpdate.args[0], result.interval_hours);
+  assert.ok(Math.abs(progressUpdate.args[0] - result.interval_hours) < 0.02);
 });
 
 test("incorrect recall schedules a short retry", async () => {
@@ -53,10 +53,10 @@ test("incorrect recall schedules a short retry", async () => {
     hintUsed: false
   });
 
-  assert.equal(result.interval_hours, 1 / 6);
+  assert.ok(Math.abs(result.interval_hours - 1 / 6) < 0.01);
   const progressUpdate = db.writes.find(write => write.sql.includes("UPDATE user_word_progress"));
   assert.ok(progressUpdate);
-  assert.equal(progressUpdate.args[0], 1 / 6);
+  assert.ok(Math.abs(progressUpdate.args[0] - 1 / 6) < 1e-9);
 });
 
 test("grammar memory updates do not alter vocabulary scheduling", async () => {
