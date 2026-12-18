@@ -42,7 +42,7 @@ export async function recordLearningAttempt(db, {
     intervalHours = 1 / 6;
   }
 
-  const wordMatch = /^word:(\\d+)$/.exec(skillKey);
+  const wordMatch = /^word:(\d+)$/.exec(skillKey);
   if (wordMatch) {
     await db.prepare(
       "UPDATE user_word_progress SET next_review_at=datetime('now','+'||?||' hours') WHERE user_id=? AND vocabulary_id=?"
