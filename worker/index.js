@@ -241,6 +241,31 @@ async function api(request, env) {
 }
 
 export default {
+  async scheduled(controller, env, ctx) {
+    if (!env.TELEGRAM_BOT_TOKEN) return;
+    const now = new Date();
+    const users = await env.DB.prepare("SELECT id,telegram_id,display_name,daily_word_goal,reminder_time,timezone FROM users WHERE reminder_enabled=1").all();
+    for (const user of users.results || []) {
+      try {
+        const parts = new Intl.DateTimeFormat("en-CA", { timeZone: user.timezone || "Europe/Amsterdam", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23" }).formatToParts(now);
+        const part = key => parts.find(x => x.type === key)?.value || "";
+        const date = part("year")+"-"+part("month")+"-"+part("day");
+        const time = part("hour")+":"+part("minute");
+        if (time !== (user.reminder_time || "09:00")) continue;
+        const logged = await env.DB.prepare("INSERT OR IGNORE INTO reminder_log(user_id,reminder_date,reminder_type) VALUES(?,?,'daily')").bind(user.id,date).run();
+        if (!(logged.meta?.changes > 0)) continue;
+        const progress = await env.DB.prepare("SELECT words_completed,words_target FROM daily_assignments WHERE user_id=? AND assignment_date=?").bind(user.id,date).first();
+        const completed = progress?.words_completed || 0;
+        const target = progress?.words_target || user.daily_word_goal || 10;
+        const message = completed >= target
+          ? "🌟 Отличная работа! Дневная цель уже выполнена. Загляни на короткое повторение, чтобы закрепить слова."
+          : "⏰ Время для английского!\n\nСегодня твоя цель — "+target+" слов. Выполнено: "+completed+"/"+target+".\n\nНачни занятие: /study";
+        await sendMessage(env,user.telegram_id,message);
+      } catch (error) {
+        console.error("Daily reminder failed", user.id, error?.message || error);
+      }
+    }
+  },
   async fetch(request, env) {
     if (request.method === "OPTIONS") return new Response(null, { headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type, authorization", "access-control-allow-methods": "GET,POST,OPTIONS" } });
     const url = new URL(request.url);
