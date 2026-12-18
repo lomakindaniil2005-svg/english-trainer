@@ -2,6 +2,7 @@ const tg = window.Telegram?.WebApp;
 tg?.ready();
 tg?.expand();
 const initData = tg?.initData || "";
+const isDemo = new URLSearchParams(window.location.search).get("demo") === "1";
 const headers = { "content-type": "application/json", authorization: initData ? `tma ${initData}` : "" };
 const $ = id => document.getElementById(id);
 let selectedGoal = 10;
@@ -13,6 +14,7 @@ const setGoal = value => {
 document.querySelectorAll("[data-goal]").forEach(button => button.addEventListener("click", () => setGoal(Number(button.dataset.goal))));
 $("goal-custom")?.addEventListener("change",()=>{const n=Number($("goal-custom").value);if(Number.isInteger(n)&&n>=3&&n<=100)setGoal(n);else $("notice").textContent="Укажи число от 3 до 100.";});
 async function load() {
+  if (isDemo) { loadDemo(); return; }
   if (!initData) { $("status").textContent = "Открой приложение через Telegram-бота."; return; }
   const response = await fetch("/api/bootstrap", { headers });
   if (!response.ok) { $("status").textContent = "Не удалось загрузить профиль."; return; }
@@ -60,6 +62,78 @@ async function load() {
   }
 
 }
+
+const demoQuestions = [
+ {type:"СЛОВАРЬ",prompt:"Как сказать «Доброе утро»?",answers:["Good morning","Good evening","Good night"],correct:0,why:"Good morning используют при встрече утром."},
+ {type:"ФРАЗЫ",prompt:"Выбери естественный ответ: “How are you?”",answers:["I'm fine, thanks.","I have 25 years.","I am agree."],correct:0,why:"I'm fine, thanks — естественный ответ на вопрос о самочувствии."},
+ {type:"ГРАММАТИКА",prompt:"Выбери правильный вариант: “She ___ a student.”",answers:["are","is","am"],correct:1,why:"С he / she / it используется форма глагола be — is."},
+ {type:"ПОРЯДОК СЛОВ",prompt:"Собери правильное предложение: «Я живу в Амстердаме».",answers:["I live in Amsterdam.","I am live Amsterdam.","I lives in Amsterdam."],correct:0,why:"С I используется live; перед названием города ставим in."},
+ {type:"ОБЩЕНИЕ",prompt:"Как вежливо попросить повторить?",answers:["Could you repeat that, please?","Repeat now!","What you say?"],correct:0,why:"Could you…? — вежливая форма просьбы."}
+];
+let demoPosition=0,demoCorrect=0,demoXp=0;
+function loadDemo(){
+  $("demo-banner").hidden=false;
+  $("welcome-name").textContent="Привет, будущий полиглот!";
+  $("course-level").textContent="PRE-A1 → A1";
+  $("goal").textContent="5 заданий";
+  $("learned").textContent="12";
+  $("xp").textContent="0";
+  $("due").textContent="3";
+  $("streak").textContent="1";
+  $("percent").textContent="0%";
+  $("status").textContent="Ознакомительный маршрут: попробуй короткий урок.";
+  $("hearts").textContent="❤️ ∞";
+  $("review-refresh").innerHTML="<p class='muted'>Здесь будут собираться слова, которые пора повторить. В демо доступны 3 примера.</p><button class='answer-button' id='demo-review'>Повторить 3 слова</button>";
+  $("demo-review").onclick=()=>startDemoLesson(true);
+  $("path").innerHTML=[
+    ["PRE-A1","Первые слова и приветствия","Открыт · 5 заданий",true],
+    ["A1","Знакомство и простые фразы","Следующий этап",false],
+    ["A2","Повседневная жизнь","Откроется после A1",false],
+    ["B1","Уверенное общение","Впереди",false],
+    ["B2–C2","Свободный английский","Долгосрочная цель",false]
+  ].map(x => '<div class="path-unit ' + (x[3] ? '' : 'locked') + '"><b>' + (x[3] ? '⭐ ' : '🔒 ') + x[0] + ' · ' + x[1] + '</b><p>' + x[2] + '</p>' + (x[3] ? '<button class="path-start" data-demo-start>Начать ознакомительный урок</button>' : '') + '</div>').join("");
+  document.querySelector("[data-demo-start]").onclick=()=>startDemoLesson(false);
+  $("start-study").onclick=()=>startDemoLesson(false);
+  $("start-placement").textContent="Посмотреть пример диагностики";
+  $("start-placement").onclick=()=>startDemoLesson(true);
+  $("dialogue-list").innerHTML="<div class='dialogue-scenario'><div class='dialogue-meta'><b>A1</b><span>Пример диалога</span></div><h3>Знакомство в кафе</h3><p>Собеседник: “Hi! Is this seat free?”</p><p>Выбери естественный ответ:</p><div class='answer-options'><button data-demo-dialogue='1'>Yes, of course. Please sit down.</button><button data-demo-dialogue='0'>I am 20 years.</button></div><p id='demo-dialogue-feedback' class='muted' aria-live='polite'></p></div>";
+  document.querySelectorAll("[data-demo-dialogue]").forEach(b=>b.onclick=()=>{$("demo-dialogue-feedback").textContent=b.dataset.demoDialogue==="1"?"✓ Отлично! Вежливый и естественный ответ.":"Попробуй ещё раз: здесь нужно разрешить человеку сесть.";});
+  $("voice-status").textContent="В ознакомительном режиме голосовой ввод не отправляет записи на сервер. Открой приложение через Telegram для полной практики.";
+  $("voice-play").onclick=()=>{if(window.speechSynthesis){speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance("Good morning. How are you?"));}};
+  $("voice-record").disabled=true;
+  $("voice-record").textContent="Доступно в полном режиме";
+}
+function startDemoLesson(review=false){
+  demoPosition=0;demoCorrect=0;
+  $("path-practice").hidden=false;
+  $("path-practice-title").textContent=review?"Повторение · демо":"Первый урок · PRE-A1";
+  $("practice-count").textContent="5 заданий";
+  showAppPage("path-section");
+  renderDemoQuestion();
+  $("path-practice").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function renderDemoQuestion(){
+  const q=demoQuestions[demoPosition];
+  $("practice-count").textContent=(demoPosition+1)+" / "+demoQuestions.length;
+  $("path-practice-body").innerHTML="<div class='demo-progress'><span style='width:"+((demoPosition)/demoQuestions.length*100)+"%'></span></div><p class='eyebrow'>"+q.type+"</p><h3 class='practice-prompt'>"+q.prompt+"</h3><div class='answer-options'>"+q.answers.map((v,i)=>"<button data-demo-answer='"+i+"'>"+v+"</button>").join("")+"</div><div id='demo-feedback' aria-live='polite'></div>";
+  document.querySelectorAll("[data-demo-answer]").forEach(b=>b.onclick=()=>{
+    const chosen=Number(b.dataset.demoAnswer),ok=chosen===q.correct;
+    if(ok){demoCorrect++;demoXp+=5;}
+    document.querySelectorAll("[data-demo-answer]").forEach((x,i)=>{x.disabled=true;if(i===q.correct)x.classList.add("demo-correct");else if(i===chosen)x.classList.add("demo-wrong");});
+    $("demo-feedback").innerHTML="<div class='feedback "+(ok?"":"bad")+"'><b>"+(ok?"Верно! +5 XP":"Почти! Разберёмся")+"</b><p>"+q.why+"</p><button id='demo-next' class='primary'>"+(demoPosition===demoQuestions.length-1?"Завершить урок":"Дальше")+"</button></div>";
+    $("demo-next").onclick=()=>{demoPosition++;if(demoPosition<demoQuestions.length)renderDemoQuestion();else finishDemoLesson();};
+  });
+}
+function finishDemoLesson(){
+  $("xp").textContent=String(demoXp);
+  $("percent").textContent="100%";
+  $("status").textContent="Ознакомительный урок завершён!";
+  $("path-practice-title").textContent="Урок завершён";
+  $("practice-count").textContent="🏆 +"+demoXp+" XP";
+  $("path-practice-body").innerHTML="<div class='feedback'><h3>Отличная работа!</h3><p>Правильных ответов: "+demoCorrect+" из "+demoQuestions.length+". Ты попробовал словарь, грамматику и реальные фразы.</p><p>В полной версии результат сохраняется, а система подбирает следующие задания по твоим ответам.</p><button id='demo-again' class='primary'>Пройти ещё раз</button></div>";
+  $("demo-again").onclick=()=>startDemoLesson(false);
+}
+
 let activeDialogue=null;
 async function loadDialogues(headers){
  const r=await fetch("/api/dialogues",{headers}),d=await r.json();if(!r.ok)throw new Error(d.error||"Dialogues unavailable");
