@@ -240,15 +240,23 @@ async function handleWebhook(request, env) {
   } else if (/^\/search(?:@\w+)?(?:\s|$)/i.test(text)) {
     await sendMessage(env, message.chat.id, "Поиск по библиотеке убран из ученического интерфейса. Нужные материалы встроены в последовательный курс.");
   } else if (text.startsWith("/study")) {
-    const rows = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,v.example_sentence
-      FROM vocabulary v LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
-      WHERE p.vocabulary_id IS NULL ORDER BY v.unit_number,v.id LIMIT ?`).bind(user.id, Math.min(user.daily_word_goal,20)).all();
-    if (!rows.results?.length) {
-      await sendMessage(env, message.chat.id, "🎉 Новых слов пока нет. Повтори изученные слова или проверь следующий блок в приложении.");
+    const lesson = await getNextCourseLesson(env.DB,user);
+    if(!lesson){
+      await sendMessage(env,message.chat.id,"🎉 Ты прошёл доступный курс! Повтори слова или проверь свой уровень.");
     } else {
-      await env.DB.batch(rows.results.map(v => env.DB.prepare("INSERT OR IGNORE INTO user_word_progress(user_id,vocabulary_id,status) VALUES(?,?,'new')").bind(user.id,v.id)));
-      const body=rows.results.map((v,i)=>`${i+1}. <b>${v.word}</b> — ${v.translation}${v.transcription ? " ["+v.transcription+"]" : ""}${v.example_sentence ? "\n<i>"+v.example_sentence+"</i>" : ""}`).join("\n\n");
-      await sendMessage(env,message.chat.id,"📚 Твоя подборка слов:\n\n"+body+"\n\nПовторяй вслух и отмечай прогресс в приложении.");
+      const limit=Math.min(Number(user.daily_word_goal)||10,20);
+      const rows=await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,v.example_sentence
+        FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id
+        LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
+        WHERE lw.lesson_id=? AND (p.vocabulary_id IS NULL OR p.status='new')
+        ORDER BY lw.sort_order,v.id LIMIT ?`).bind(user.id,lesson.id,limit).all();
+      if(!rows.results?.length){
+        await sendMessage(env,message.chat.id,"В уроке «"+escapeTelegramHtml(lesson.title)+"» новые слова уже отмечены. Открой вкладку «Курс» и заверши проверку урока.");
+      } else {
+        await env.DB.batch(rows.results.map(v=>env.DB.prepare("INSERT OR IGNORE INTO user_word_progress(user_id,vocabulary_id,status) VALUES(?,?,'new')").bind(user.id,v.id)));
+        const body=rows.results.map((v,i)=>`${i+1}. <b>${escapeTelegramHtml(v.word)}</b> — ${escapeTelegramHtml(v.translation)}${v.transcription ? " ["+escapeTelegramHtml(v.transcription)+"]" : ""}${v.example_sentence ? "\n<i>"+escapeTelegramHtml(v.example_sentence)+"</i>" : ""}`).join("\n\n");
+        await sendMessage(env,message.chat.id,"📚 <b>"+escapeTelegramHtml(lesson.title)+"</b>\n\n"+body+"\n\nПовторяй вслух и заверши урок в разделе «Курс».");
+      }
     }
   } else if (text.startsWith("/help")) {
     await sendMessage(env, message.chat.id, "<b>Lera English — обучение английскому</b>\n📚 Учиться — слова и уроки на сегодня\n🎙️ Голос — практика произношения\n📊 Прогресс — выученные слова и XP\n🎯 Цель — настройка ежедневной нагрузки\n🏆 Рейтинг — результаты за 7 дней\n\nГрамматика и новые слова изучаются внутри последовательного курса. Открой Mini App, чтобы продолжить урок.");
@@ -256,6 +264,23 @@ async function handleWebhook(request, env) {
     await sendMessage(env, message.chat.id, "Не нашёл такую команду. Напиши /help — покажу возможности Lera English.");
   }
   return json({ ok: true });
+}
+
+async function getNextCourseLesson(db,user) {
+  const levels=["A1","A2","B1","B2"];
+  const requested=(user.current_level==="Intermediate"||user.current_level==="B1-B2")?"B1":(levels.includes(user.current_level)?user.current_level:"A1");
+  const start=levels.indexOf(requested);
+  for(const level of levels.slice(start)){
+    const lesson=await db.prepare(`SELECT l.id,l.level,l.unit_number,l.title
+      FROM lessons l
+      JOIN course_sections section ON section.cefr_level=l.level
+      JOIN course_steps step ON step.section_id=section.id AND step.lesson_id=l.id
+      WHERE l.level=?
+        AND NOT EXISTS(SELECT 1 FROM lesson_tests t WHERE t.lesson_id=l.id AND t.user_id=? AND t.passed=1)
+      GROUP BY l.id ORDER BY l.unit_number LIMIT 1`).bind(level,user.id).first();
+    if(lesson)return lesson;
+  }
+  return null;
 }
 
 async function api(request, env) {
@@ -352,21 +377,27 @@ async function api(request, env) {
     if (!Number.isInteger(unit) || unit < 1 || unit > 100) return json({ error: "Invalid unit" }, 400);
     const rows = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,v.part_of_speech,v.example_sentence,v.example_translation
       FROM lessons l JOIN lesson_words lw ON lw.lesson_id=l.id JOIN vocabulary v ON v.id=lw.vocabulary_id
-      WHERE l.level='Intermediate' AND l.unit_number=? ORDER BY lw.sort_order,v.word`).bind(unit).all();
+      WHERE l.level='B1' AND l.unit_number=? ORDER BY lw.sort_order,v.word`).bind(unit).all();
     return json({ unit, words: rows.results || [] });
   }
   if (request.method === "GET" && url.pathname === "/api/daily-words") {
     const limit = Math.min(Number(user.daily_word_goal) || 10, 20);
-    const rows = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,v.example_sentence FROM vocabulary v LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=? WHERE p.vocabulary_id IS NULL OR p.status='new' ORDER BY CASE WHEN p.status='new' THEN 0 ELSE 1 END,v.unit_number,v.id LIMIT ?`).bind(user.id,limit).all();
-    return json({ words: rows.results || [], target: user.daily_word_goal || 10 });
+    const lesson = await getNextCourseLesson(env.DB,user);
+    if(!lesson)return json({words:[],target:limit,course_complete:true});
+    const rows = await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,v.example_sentence
+      FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id
+      LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
+      WHERE lw.lesson_id=? AND (p.vocabulary_id IS NULL OR p.status='new')
+      ORDER BY lw.sort_order,v.id LIMIT ?`).bind(user.id,lesson.id,limit).all();
+    return json({words:rows.results||[],target:limit,lesson:{id:lesson.id,title:lesson.title,level:lesson.level,unit_number:lesson.unit_number}});
   }
   if(request.method==="GET"&&url.pathname==="/api/placement/start"){
-    const bands=[["A1",4],["A2",4],["B1",4],["B2",3],["Intermediate",5]],questions=[];
+    const bands=[["A1",4],["A2",4],["B1",5],["B2",5]],questions=[];
     for(const [level,count] of bands){
       const rows=await env.DB.prepare("SELECT id,word,translation FROM vocabulary WHERE level=? ORDER BY RANDOM() LIMIT ?").bind(level,count).all();
       for(const w of rows.results||[]){
         let distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level=? AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(level,w.translation).all();
-        if((distractors.results||[]).length<3)distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level IN ('A2','B1','Intermediate') AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(w.translation).all();
+        if((distractors.results||[]).length<3)distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level IN ('A2','B1','B2') AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(w.translation).all();
         const options=[w.translation,...(distractors.results||[]).map(x=>x.translation)].filter((x,i,a)=>a.indexOf(x)===i).sort(()=>Math.random()-.5);
         questions.push({position:questions.length+1,level,prompt:"Выбери перевод слова: "+w.word,options,expected:w.translation,vocabulary_id:w.id});
       }
@@ -379,7 +410,7 @@ async function api(request, env) {
     const b=await request.json(),id=String(b.attempt_id||""),attempt=await env.DB.prepare("SELECT * FROM placement_attempts WHERE id=? AND user_id=? AND completed_at IS NULL").bind(id,user.id).first();
     if(!attempt)return json({error:"Placement attempt not found"},404);
     const qs=JSON.parse(attempt.questions_json),answers=Array.isArray(b.answers)?b.answers:[],normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," ");
-    const score={A1:{correct:0,total:0},A2:{correct:0,total:0},B1:{correct:0,total:0},B2:{correct:0,total:0},Intermediate:{correct:0,total:0}};
+    const score={A1:{correct:0,total:0},A2:{correct:0,total:0},B1:{correct:0,total:0},B2:{correct:0,total:0}};
     for(const q of qs){score[q.level].total++;const a=answers.find(x=>Number(x.position)===q.position);if(a&&normalize(a.answer)===normalize(q.expected))score[q.level].correct++;}
     const pass=(key,min)=>score[key].total>0&&score[key].correct>=min;
     let level="A1";if(pass("A1",3))level="A2";if(pass("A1",3)&&pass("A2",3))level="B1";if(pass("A1",3)&&pass("A2",3)&&pass("B1",3)&&pass("B2",2))level="B2";
@@ -388,12 +419,13 @@ async function api(request, env) {
     return json({ok:true,level,score,message:"Предварительный уровень определён по словарной диагностике. По мере занятий он будет уточняться."});
   }
   if (request.method === "GET" && url.pathname === "/api/path") {
-    const startOrder=({A1:1,A2:2,B1:3,Intermediate:4,"B1-B2":4,B2:5})[user.current_level]||1;
+    const startOrder=({A1:1,A2:2,B1:3,Intermediate:3,"B1-B2":3,B2:4})[user.current_level]||1;
     const levelOrder="CASE cefr_level WHEN 'A1' THEN 1 WHEN 'A2' THEN 2 WHEN 'B1' THEN 3 WHEN 'B1-B2' THEN 4 WHEN 'B2' THEN 5 ELSE 99 END";
     const sectionRows=await env.DB.prepare("SELECT id,title,cefr_level,sort_order FROM course_sections WHERE "+levelOrder+">=? ORDER BY "+levelOrder).bind(startOrder).all();
     const sections=[];let previousSectionCompleted=true;
     for(const section of sectionRows.results||[]){
       const rows=await env.DB.prepare("SELECT l.id,l.level,l.unit_number,l.title,l.description,COUNT(DISTINCT lw.vocabulary_id) word_count,COUNT(DISTINCT lgt.grammar_topic_id) grammar_count FROM course_steps cs JOIN lessons l ON l.id=cs.lesson_id LEFT JOIN lesson_words lw ON lw.lesson_id=l.id LEFT JOIN lesson_grammar_topics lgt ON lgt.lesson_id=l.id WHERE cs.section_id=? GROUP BY l.id ORDER BY l.sort_order,l.unit_number").bind(section.id).all();
+      if(!(rows.results||[]).length) continue;
       const steps=[];let previousLessonCompleted=previousSectionCompleted;
       for(const l of rows.results||[]){
         const done=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_tests WHERE lesson_id=? AND user_id=? AND passed=1").bind(l.id,user.id).first();
