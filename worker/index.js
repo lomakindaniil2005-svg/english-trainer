@@ -156,7 +156,7 @@ async function handleWebhook(request, env) {
   const update = await request.json();
   const callback = update.callback_query;
   if (callback?.id) await telegram("answerCallbackQuery", env.TELEGRAM_BOT_TOKEN, { callback_query_id: callback.id });
-  const callbackCommands = { study:"/study", progress:"/progress", voice:"/voice", goal:"/goal", leaderboard:"/leaderboard", help:"/help" };
+  const callbackCommands = { study:"/study", progress:"/progress", voice:"/voice", goal:"/goal", goal5:"/goal 5", goal10:"/goal 10", goal15:"/goal 15", goal20:"/goal 20", leaderboard:"/leaderboard", help:"/help" };
   const keyboardCommands = {
     "📚 Учиться": "/study",
     "🎙️ Голос": "/voice",
@@ -205,8 +205,18 @@ async function handleWebhook(request, env) {
   } else if (text.startsWith("/voice")) {
     await startVoiceSession(env, message.chat.id, user);
   } else if (text.startsWith("/goal")) {
-    const goal = Number(text.split(/\s+/)[1]);
-    if (!Number.isInteger(goal) || goal < 3 || goal > 100) {
+    const rawGoal = text.split(/\s+/)[1];
+    const goal = Number(rawGoal);
+    if (!rawGoal) {
+      await sendMessage(env, message.chat.id, "Выбери, сколько новых слов учить каждый день:", {
+        inline_keyboard: [[
+          {text:"5 слов",callback_data:"goal5"},
+          {text:"10 слов",callback_data:"goal10"},
+          {text:"15 слов",callback_data:"goal15"},
+          {text:"20 слов",callback_data:"goal20"}
+        ]]
+      });
+    } else if (!Number.isInteger(goal) || goal < 3 || goal > 100) {
       await sendMessage(env, message.chat.id, "Укажи цель от 3 до 100 слов: /goal 10");
     } else {
       await env.DB.prepare("UPDATE users SET daily_word_goal = ?, updated_at=CURRENT_TIMESTAMP WHERE id = ?").bind(goal, user.id).run();
