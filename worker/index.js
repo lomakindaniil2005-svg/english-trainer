@@ -168,6 +168,7 @@ async function api(request, env) {
   if(request.method==="POST"&&url.pathname==="/api/session/start"){
     const b=await request.json(),lid=Number(b.lesson_id),lesson=await env.DB.prepare("SELECT id,level,unit_number,title FROM lessons WHERE id=?").bind(lid).first();if(!lesson)return json({error:"Lesson not found"},404);
     await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
+    await env.DB.prepare("UPDATE user_hearts SET hearts=5,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND hearts=0 AND updated_at<datetime('now','-24 hours')").bind(user.id).run();
     const heart=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
     if((heart?.hearts??5)<=0)return json({error:"No hearts left. Return to review tomorrow or restore hearts with a practice session."},429);
     const rows=await env.DB.prepare("SELECT v.id,v.word,v.translation,v.example_sentence,v.example_translation,COALESCE(p.repetitions,0) repetitions,COALESCE(p.correct_streak,0) correct_streak,p.next_review_at,p.last_reviewed_at FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=? WHERE lw.lesson_id=? ORDER BY CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at<=datetime('now') THEN 0 WHEN p.vocabulary_id IS NULL THEN 1 ELSE 2 END,COALESCE(p.repetitions,0),RANDOM() LIMIT 12").bind(user.id,lid).all();
@@ -211,7 +212,12 @@ async function api(request, env) {
       await env.DB.prepare("UPDATE lesson_sessions SET correct_answers=0,total_questions=(SELECT COUNT(*) FROM lesson_session_items WHERE session_id=?) WHERE id=?").bind(sid,sid).run();
       return json({ok:false,retry:wrong.n,score:s.correct_answers,total:s.total_questions,message:"Ошибки возвращены в конец урока. Повтори их, чтобы завершить занятие."});
     }
-    const passed=s.correct_answers>=Math.ceil(s.total_questions*.75),xp=passed?20:5;await env.DB.prepare("UPDATE lesson_sessions SET status='completed',completed_at=CURRENT_TIMESTAMP WHERE id=?").bind(sid).run();await env.DB.prepare("INSERT INTO lesson_tests(lesson_id,user_id,score,total_questions,passed) VALUES(?,?,?,?,?)").bind(s.lesson_id,user.id,s.correct_answers,s.total_questions,passed?1:0).run();await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'lesson_completed',?,?)").bind(user.id,xp,JSON.stringify({lesson_id:s.lesson_id,score:s.correct_answers,total:s.total_questions})).run();return json({ok:true,passed,score:s.correct_answers,total:s.total_questions,xp});
+    const final=await env.DB.prepare("SELECT SUM(CASE WHEN is_correct=1 THEN 1 ELSE 0 END) score,COUNT(*) total FROM lesson_session_items WHERE session_id=?").bind(sid).first();
+    const score=final?.score||0,total=final?.total||s.total_questions,passed=score>=Math.ceil(total*.75),xp=passed?20:5;
+    await env.DB.prepare("UPDATE lesson_sessions SET status='completed',correct_answers=?,total_questions=?,completed_at=CURRENT_TIMESTAMP WHERE id=?").bind(score,total,sid).run();
+    await env.DB.prepare("INSERT INTO lesson_tests(lesson_id,user_id,score,total_questions,passed) VALUES(?,?,?,?,?)").bind(s.lesson_id,user.id,score,total,passed?1:0).run();
+    await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'lesson_completed',?,?)").bind(user.id,xp,JSON.stringify({lesson_id:s.lesson_id,score,total})).run();
+    return json({ok:true,passed,score,total,xp});
   }
   if (request.method === "POST" && url.pathname === "/api/word-progress") {
     const body = await request.json();
