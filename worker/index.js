@@ -251,7 +251,7 @@ async function api(request, env) {
       return json({ok:false,retry:wrong.n,score:s.correct_answers,total:s.total_questions,message:"Ошибки возвращены в конец урока. Повтори их, чтобы завершить занятие."});
     }
     const final=await env.DB.prepare("SELECT SUM(CASE WHEN is_correct=1 THEN 1 ELSE 0 END) score,COUNT(*) total FROM lesson_session_items WHERE session_id=?").bind(sid).first();
-    const score=final?.score||0,total=final?.total||s.total_questions,passed=score>=Math.ceil(total*.75),xp=passed?20:5;
+    const score=final?.score||0,total=final?.total||s.total_questions,passed=score>=Math.ceil(total*.75),xp=passed?(s.step_type==="legendary"?40:20):5;
     await env.DB.prepare("UPDATE lesson_sessions SET status='completed',correct_answers=?,total_questions=?,completed_at=CURRENT_TIMESTAMP WHERE id=?").bind(score,total,sid).run();
     await env.DB.prepare("INSERT INTO lesson_tests(lesson_id,user_id,score,total_questions,passed) VALUES(?,?,?,?,?)").bind(s.lesson_id,user.id,score,total,passed?1:0).run();
     await env.DB.prepare("INSERT INTO user_activity(user_id,activity_type,xp_delta,metadata_json) VALUES(?,'lesson_completed',?,?)").bind(user.id,xp,JSON.stringify({lesson_id:s.lesson_id,score,total})).run();
