@@ -61,7 +61,7 @@ export async function transcribeWithCloudflare(env, audio) {
 
 export function compareSpeechText(expectedText, actualText) {
   const normalize = value => String(value || "").toLowerCase().normalize("NFKC")
-    .replace(/[^a-z0-9' -]/g, "").replace(/\\s+/g, " ").trim();
+    .replace(/[^a-z0-9' -]/g, "").replace(/\s+/g, " ").trim();
   const expected = normalize(expectedText);
   const actual = normalize(actualText);
   if (!expected || !actual) return { score: 0, expected, actual };
