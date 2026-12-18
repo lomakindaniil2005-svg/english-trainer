@@ -6,6 +6,7 @@ export async function awardXp(env, {
   metadata = {},
   source,
   before = [],
+  createdAt: requestedCreatedAt,
   guardSql = "1 = 1",
   guardBindings = []
 }) {
@@ -15,7 +16,7 @@ export async function awardXp(env, {
     throw new Error("Invalid XP award");
   }
 
-  const createdAt = new Date().toISOString();
+  const createdAt = requestedCreatedAt || new Date().toISOString();
   const details = {
     ...metadata,
     ...(source ? { source } : {}),
