@@ -138,6 +138,21 @@ export function buildVocabularyPracticePlan(words, distractors = [], mode = "cor
   return questions.filter(Boolean);
 }
 
+/** Do not disclose the target or its translation after an incorrect lesson answer. */
+export function buildLessonAnswerResponse({ correct, expected, translation, example = null, hearts = 5, isGrammar = false }) {
+  const response = {
+    correct: Boolean(correct),
+    hearts,
+    feedback: correct ? "Верно!" : isGrammar ? "Ответ пока не засчитан. Вернись к правилу и попробуй ещё раз." : "Ответ пока не засчитан. Вспомни значение слова и попробуй ещё раз."
+  };
+  if (correct) {
+    response.expected = expected;
+    response.translation = translation;
+    response.example = example;
+  }
+  return response;
+}
+
 /** Return retry guidance without exposing the dialogue's expected answer. */
 export function buildDialogueRetryResponse(turn, position, total) {
   return {
