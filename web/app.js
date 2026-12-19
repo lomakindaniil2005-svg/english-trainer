@@ -295,7 +295,7 @@ async function finishPathPass(){
   const r=await fetch("/api/session/complete",{method:"POST",headers:s.headers,body:JSON.stringify({session_id:s.id})});const d=await r.json();
   if(!r.ok){body.textContent=d.error||"Не удалось завершить урок.";return;}
   if(d.retry>0){s.questions=s.questions.filter(q=>s.wrong.includes(q.position));s.wrong=[];s.index=0;s.retry=true;body.innerHTML="<p class='feedback'>Возвращаем задания с ошибками. Попробуй ещё раз.</p>";renderPathQuestion();return;}
-  body.innerHTML="<div class='feedback'>"+(d.passed?"🏆 Блок пройден!":"Урок завершён.")+"<br>Результат: "+d.score+"/"+d.total+"<br>Опыт: +"+d.xp+" XP</div><button class='answer-button' onclick='location.reload()'>Вернуться к тропе</button>";activePathSession=null;
+  body.innerHTML="<div class='feedback'>"+(d.passed?"🏆 Блок пройден!":"Урок завершён.")+"<br>Результат: "+d.score+"/"+d.total+"<br>Опыт: +"+d.xp+" XP</div><button class='answer-button' id='return-course'>Вернуться к курсу</button>";activePathSession=null;pathPracticeCompleted=true;$("return-course").onclick=()=>{showAppPage("path-section");$("path-section").scrollIntoView({behavior:"smooth"});};
 }
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, char => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[char])); }
 $("save").addEventListener("click", async () => {
