@@ -113,7 +113,12 @@ export function buildVocabularyPracticePlan(words, distractors = [], mode = "cor
     )).filter(Boolean);
   }
   if (mode === "test") {
-    return selected.map(word => makeQuestion(word, "word_bank")).filter(Boolean);
+    const questions = selected.map(word => makeQuestion(word, "word_bank")).filter(Boolean);
+    for (const word of selected.filter(item => item.example_sentence).slice(0, 2)) {
+      const question = makeQuestion(word, "cloze");
+      if (question) questions.push(question);
+    }
+    return questions;
   }
 
   const questions = [];
