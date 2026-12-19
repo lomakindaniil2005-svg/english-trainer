@@ -189,20 +189,29 @@ async function handleWebhook(request, env) {
   const rawText = (message.text || "").trim();
   const text = keyboardCommands[rawText] || rawText;
   if (text.startsWith("/start")) {
+    const configuredAppUrl = String(env.PUBLIC_APP_URL || "https://english-trainer.lomakindaniil2005.workers.dev/").trim();
+    let appUrl = "https://english-trainer.lomakindaniil2005.workers.dev/";
+    try {
+      const parsedAppUrl = new URL(configuredAppUrl);
+      if (parsedAppUrl.protocol === "https:") appUrl = parsedAppUrl.toString();
+    } catch {
+      console.warn("PUBLIC_APP_URL is invalid; using the canonical Mini App URL");
+    }
     const keyboard = {
       keyboard: [
+        [{ text: "🚀 Открыть приложение", web_app: { url: appUrl } }],
         [{ text: "📚 Учиться" }, { text: "🎙️ Голос" }],
         [{ text: "📊 Прогресс" }, { text: "🎯 Цель" }],
         [{ text: "🏆 Рейтинг" }, { text: "❓ Помощь" }]
       ],
       resize_keyboard: true,
       is_persistent: true,
-      input_field_placeholder: "Выбери раздел Lera English"
+      input_field_placeholder: "Открой приложение или выбери раздел"
     };
     await telegram("setMyCommands", env.TELEGRAM_BOT_TOKEN, { commands: [{command:"start",description:"Открыть главное меню"},{command:"study",description:"Продолжить обучение"},{command:"voice",description:"Голосовая практика"},{command:"goal",description:"Изменить дневную цель"},{command:"progress",description:"Посмотреть прогресс"},{command:"leaderboard",description:"Рейтинг участников"},{command:"help",description:"Помощь"}] });
     await telegram("setMyDescription", env.TELEGRAM_BOT_TOKEN, { description:"Lera English — твой личный тренажёр английского. Учись каждый день: слова, грамматика, произношение, тесты, уровни и соревнование с другими участниками. Выбери свою цель и двигайся к свободному английскому небольшими шагами." });
     await telegram("setMyShortDescription", env.TELEGRAM_BOT_TOKEN, { short_description:"Английский каждый день: слова, произношение, грамматика и личный прогресс." });
-    await telegram("setChatMenuButton", env.TELEGRAM_BOT_TOKEN, { chat_id: message.chat.id, menu_button:{type:"default"} });
+    await telegram("setChatMenuButton", env.TELEGRAM_BOT_TOKEN, { chat_id: message.chat.id, menu_button:{type:"web_app",text:"Открыть Lera English",web_app:{url:appUrl}} });
     await sendMessage(env, message.chat.id, `Привет, ${user.display_name}! 👋
 
 Добро пожаловать в <b>Lera English</b> — твой личный тренажёр английского.
@@ -214,7 +223,7 @@ async function handleWebhook(request, env) {
 
 Начни с определения уровня или сразу открой свой учебный путь.
 
-Выбирай, как удобнее заниматься: прямо в Telegram с помощью кнопок или в приложении — основные функции доступны в обоих форматах.`, keyboard);
+🚀 Нажми «Открыть приложение» под полем ввода или кнопку меню Telegram, чтобы перейти к полному учебному маршруту. Команды и быстрые действия останутся доступны здесь.`, keyboard);
     if (text.startsWith("/start voice")) await startVoiceSession(env, message.chat.id, user);
   } else if (text.startsWith("/voice")) {
     await startVoiceSession(env, message.chat.id, user);
