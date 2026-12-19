@@ -1,6 +1,6 @@
 import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText, sendLessonAudioSample } from "./voice.js";
 import { awardXp } from "./xp.js";
-import { buildChoiceOptions, buildVocabularyPracticePlan, buildDialogueRetryResponse } from "./session.js";
+import { buildChoiceOptions, buildVocabularyPracticePlan, buildDialogueRetryResponse, buildLessonAnswerResponse } from "./session.js";
 import { rankAdaptiveItems, prepareLearningAttemptStatements, prepareIrtLiteStatements } from "./learning.js";
 import { COURSE_LEVELS, normalizeCourseLevel, courseLevelIndex, inferPlacementLevel } from "./curriculum.js";
 import { STATIC_FILES } from "./static-files.js";
@@ -814,7 +814,7 @@ async function api(request, env) {
     const results=await env.DB.batch(statements);
     if(Number(results?.[0]?.meta?.changes??0)!==1)return json({error:"Question was already answered. Refresh the lesson to continue."},409);
     const hearts=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
-    return json({correct:ok,expected:it.expected_answer,translation,example,hearts:hearts?.hearts??5,feedback:ok?"Верно!":it.grammar_question_id?"Ошибка — вернись к правилу и попробуй снова.":"Ошибка — это слово вернётся в повторение."});
+    return json(buildLessonAnswerResponse({correct:ok,expected:it.expected_answer,translation,example,hearts:hearts?.hearts??5,isGrammar:Boolean(it.grammar_question_id)}));
   }
   if(request.method==="POST"&&url.pathname==="/api/session/complete"){
     const b=await request.json(),sid=String(b.session_id||""),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();

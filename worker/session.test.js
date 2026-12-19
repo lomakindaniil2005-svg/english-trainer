@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { claimLessonAnswer, buildClozeExercise, buildChoiceOptions, buildVocabularyPracticePlan, buildDialogueRetryResponse } from "./session.js";
+import { claimLessonAnswer, buildClozeExercise, buildChoiceOptions, buildVocabularyPracticePlan, buildDialogueRetryResponse, buildLessonAnswerResponse } from "./session.js";
 
 function makeDb(initiallyAnswered = false) {
   let answered = initiallyAnswered ? 1 : 0;
@@ -127,4 +127,21 @@ test("dialogue retry gives guidance but never returns the expected answer", () =
   assert.equal(response.hint, "Start with a greeting.");
   assert.equal("expected" in response, false);
   assert.equal("expected_answer" in response, false);
+});
+
+
+test("incorrect lesson answer feedback never reveals the expected answer or its translation", () => {
+  const response = buildLessonAnswerResponse({correct:false,expected:"letter",translation:"буква",example:"A letter can represent one or more sounds.",hearts:4});
+  assert.equal(response.correct,false);
+  assert.equal(response.hearts,4);
+  assert.equal("expected" in response,false);
+  assert.equal("translation" in response,false);
+  assert.equal("example" in response,false);
+});
+
+test("correct lesson answer feedback includes the answer and teaching example", () => {
+  const response = buildLessonAnswerResponse({correct:true,expected:"letter",translation:"буква",example:"A letter can represent one or more sounds.",hearts:5});
+  assert.equal(response.expected,"letter");
+  assert.equal(response.translation,"буква");
+  assert.equal(response.example,"A letter can represent one or more sounds.");
 });
