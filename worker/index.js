@@ -233,6 +233,20 @@ async function answerTelegramLesson(env, user, chatId, sessionId, position, answ
   await finishOrContinueTelegramLesson(env, user, chatId, sessionId, feedback);
 }
 
+async function submitTelegramLessonAnswer(env, user, chatId, sessionId, position, answer) {
+  try {
+    await answerTelegramLesson(env, user, chatId, sessionId, position, answer);
+  } catch (error) {
+    const message = String(error?.message || "");
+    if (/already answered|Question unavailable|not active/i.test(message)) {
+      await sendMessage(env, chatId, "Этот ответ уже обработан или вопрос закрыт. Напиши /study, чтобы синхронизировать урок.");
+      return;
+    }
+    console.error("Telegram lesson answer failed", message);
+    await sendMessage(env, chatId, "Не удалось подтвердить ответ с сервером. Напиши /study, чтобы проверить состояние урока перед повторной отправкой.");
+  }
+}
+
 async function handleTelegramLessonCallback(env, callback, user) {
   const match = /^le:([a-f0-9-]{36}):(\d+):(\d+)$/.exec(String(callback.data || ""));
   if (!match) return false;
@@ -249,7 +263,7 @@ async function handleTelegramLessonCallback(env, callback, user) {
     await sendMessage(env, callback.message.chat.id, "Вариант ответа больше недоступен. Напиши /study.");
     return true;
   }
-  await answerTelegramLesson(env, user, callback.message.chat.id, sessionId, position, options[optionIndex]);
+  await submitTelegramLessonAnswer(env, user, callback.message.chat.id, sessionId, position, options[optionIndex]);
   return true;
 }
 
@@ -265,7 +279,7 @@ async function handleTelegramLessonText(env, message, user, text) {
     ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\s*/i, "Напиши английское слово по переводу: ")
     : String(item.prompt || "");
   if (!expectedPrompt || !String(reply.text).includes(expectedPrompt)) return false;
-  await answerTelegramLesson(env, user, message.chat.id, session.id, item.position + 1, text);
+  await submitTelegramLessonAnswer(env, user, message.chat.id, session.id, item.position + 1, text);
   return true;
 }
 
