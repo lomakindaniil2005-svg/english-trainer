@@ -289,9 +289,11 @@ async function answerTelegramLesson(env, user, chatId, sessionId, position, answ
     position,
     answer: String(answer || "").slice(0, 300)
   });
+  const explanation = escapeTelegramHtml(result.translation || result.feedback || "Запомни этот ответ.");
+  const example = result.example ? "\n\n📝 " + escapeTelegramHtml(result.example) : "";
   const feedback = result.correct
-    ? "✅ <b>Верно!</b> " + escapeTelegramHtml(result.translation || result.feedback || "")
-    : "❌ <b>Пока неверно.</b> Правильный ответ: <b>" + escapeTelegramHtml(result.expected || "") + "</b>\n" + escapeTelegramHtml(result.translation || result.feedback || "Запомни и попробуй ещё раз.");
+    ? "✅ <b>Верно!</b> " + explanation + example
+    : "❌ <b>Пока неверно.</b> Правильный ответ: <b>" + escapeTelegramHtml(result.expected || "") + "</b>\n" + explanation + example;
   await finishOrContinueTelegramLesson(env, user, chatId, sessionId, feedback);
 }
 
