@@ -327,7 +327,8 @@ async function answerPathQuestion(q,answer){
   const r=await fetch("/api/session/answer",{method:"POST",headers:s.headers,body:JSON.stringify({session_id:s.id,position:q.position,answer,response_ms:Math.max(0,Date.now()-(q.startedAt||Date.now())),hint_used:false})});const d=await r.json();
   if(!r.ok){body.insertAdjacentHTML("beforeend","<p class='feedback bad'>"+escapeHtml(d.error||"Ошибка проверки")+"</p>");return;}
   if(!d.correct)s.wrong.push(q.position);$("hearts").textContent="❤️ "+d.hearts;
-  body.insertAdjacentHTML("beforeend","<div class='feedback "+(d.correct?"":"bad")+"'>"+escapeHtml(d.feedback)+"<br><b>"+escapeHtml(d.expected||"")+"</b> — "+escapeHtml(d.translation||"")+"</div><button id='path-next' class='answer-button'>Дальше</button>");
+  const exampleHtml=d.example?"<p class='feedback-example'>"+escapeHtml(d.example)+"</p>":"";
+  body.insertAdjacentHTML("beforeend","<div class='feedback "+(d.correct?"":"bad")+"'>"+escapeHtml(d.feedback)+"<br><b>"+escapeHtml(d.expected||"")+"</b> — "+escapeHtml(d.translation||"")+exampleHtml+"</div><button id='path-next' class='answer-button'>Дальше</button>");
   $("path-next").onclick=()=>{s.index++;renderPathQuestion();};
 }
 async function finishPathPass(){
