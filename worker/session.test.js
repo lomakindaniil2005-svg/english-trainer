@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { claimLessonAnswer, buildClozeExercise } from "./session.js";
+import { claimLessonAnswer, buildClozeExercise, buildChoiceOptions } from "./session.js";
 
 function makeDb(initiallyAnswered = false) {
   let answered = initiallyAnswered ? 1 : 0;
@@ -64,4 +64,11 @@ test("cloze target must match a whole word, not part of another word", () => {
 
 test("cloze generation declines when the target is absent", () => {
   assert.equal(buildClozeExercise({word:"elephant",translation:"слон",exampleSentence:"A whale is a very big animal."}), null);
+});
+
+test("choice options always include the answer once and exclude duplicate distractors", () => {
+  const options = buildChoiceOptions("elephant", ["cat", "dog", "cat", "ELEPHANT", "horse"], 4);
+  assert.equal(options.length, 4);
+  assert.equal(options.filter(x => x.toLowerCase() === "elephant").length, 1);
+  assert.ok(options.includes("elephant"));
 });

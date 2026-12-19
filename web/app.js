@@ -290,25 +290,11 @@ function renderPathQuestion(){
   const q=s.questions[s.index];q.startedAt=Date.now();let html="<p class='practice-prompt'>"+escapeHtml(q.prompt)+"</p>"+(q.type==="cloze"&&q.hint?"<p class='muted exercise-hint'>💡 "+escapeHtml(q.hint)+"</p>":"");
   const grammarHtml=(s.index===0||q.type==="grammar")&&s.grammar?.length?"<details class='grammar-lesson' open><summary>📘 Правило этого урока</summary>"+s.grammar.map(g=>{let examples=[];try{examples=JSON.parse(g.examples_json||"[]");}catch{}return "<article><b>"+escapeHtml(g.title)+"</b><p>"+escapeHtml(g.explanation||"")+"</p>"+(g.teaching_note?"<small>"+escapeHtml(g.teaching_note)+"</small>":"")+examples.map(ex=>"<p><b>"+escapeHtml(ex.en||"")+"</b><br><small>"+escapeHtml(ex.ru||"")+"</small></p>").join("")+"</article>";}).join("")+"</details>":"";
   if(q.type==="listen")html+="<button class='answer-button' id='path-speak'>🔊 Прослушать</button>";
-  if(q.options?.length)html+="<div class='answer-options'>"+q.options.map(o=>"<button data-option='"+escapeHtml(o)+"'>"+escapeHtml(o)+"</button>").join("")+"</div>";
-  else html+="<input id='path-answer' class='practice-input' placeholder='Твой ответ' autocomplete='off'><button id='path-submit' class='answer-button'>Проверить</button>";
+  if(q.options?.length)html+="<div class='answer-options' role='group' aria-label='Варианты ответа'>"+q.options.map((o,i)=>"<button type='button' data-option-index='"+i+"'>"+escapeHtml(o)+"</button>").join("")+"</div>";
+  else html+="<p class='feedback bad'>Не удалось загрузить варианты ответа. Перезапусти урок.</p>";
   body.innerHTML=grammarHtml+html;$("practice-count").textContent=(s.index+1)+"/"+s.questions.length+(s.retry?" · повтор ошибок":"");
   const speak=$("path-speak");if(speak)speak.onclick=()=>{if("speechSynthesis" in window){const u=new SpeechSynthesisUtterance(q.speak);u.lang="en-GB";u.rate=.8;speechSynthesis.speak(u);}};
-  body.querySelectorAll("[data-option]").forEach(b=>b.onclick=()=>answerPathQuestion(q,b.dataset.option));
-  const submit=$("path-submit");if(submit)submit.onclick=()=>answerPathQuestion(q,$("path-answer").value);
-  const input=$("path-answer");
-  if(input){
-    input.insertAdjacentHTML("afterend","<button id='path-mic' class='answer-button' type='button'>🎙️ Ответить голосом</button>");
-    input.addEventListener("keydown",e=>{if(e.key==="Enter")answerPathQuestion(q,input.value);});
-    $("path-mic").onclick=()=>{
-      const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-      if(!Recognition){alert("Распознавание речи не поддерживается этим браузером. Можно ввести ответ с клавиатуры.");return;}
-      const rec=new Recognition();rec.lang="en-GB";rec.interimResults=false;rec.maxAlternatives=3;
-      rec.onresult=e=>{input.value=e.results[0][0].transcript;input.focus();};
-      rec.onerror=()=>alert("Не удалось распознать речь. Попробуй ещё раз или введи ответ вручную.");
-      rec.start();
-    };
-  }
+  body.querySelectorAll("[data-option-index]").forEach(b=>b.onclick=()=>answerPathQuestion(q,q.options[Number(b.dataset.optionIndex)]));
 }
 async function answerPathQuestion(q,answer){
   const s=activePathSession,body=$("path-practice-body");body.querySelectorAll("button,input").forEach(x=>x.disabled=true);
