@@ -18,4 +18,4 @@ Prepare a disposable D1 database with the application's `users`, `vocabulary`, `
 
 Run with `npm test`; the integration file is explicitly included after the normal unit suite. Without credentials, its tests are reported as skipped.
 
-Never point `D1_DATABASE_ID` at production. The isolated development database is named `english-trainer-atomicity-test-20261219`. It contains synthetic test data only and is not a production backup.
+Never point `D1_DATABASE_ID` at production. A temporary isolated database named `english-trainer-atomicity-test-20261219` was created for manual D1 batch/rollback checks on 2026-12-19 and deleted after verification. Those manual checks used representative SQL statements; they did not invoke the deployed Worker endpoint and are not the opt-in integration test suite.
