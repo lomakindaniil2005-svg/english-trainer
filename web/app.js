@@ -256,6 +256,7 @@ async function completePlacement(){
 }
 let activePathSession=null;
 async function startPathLesson(id,headers,mode="core"){
+  activePathSession=null;
   pathPracticeCompleted=false;
   showAppPage("path-section");
   const box=$("path-practice"),body=$("path-practice-body");box.hidden=false;body.textContent="Создаём урок…";box.scrollIntoView({behavior:"smooth"});
