@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { claimLessonAnswer, buildClozeExercise, buildChoiceOptions } from "./session.js";
+import { claimLessonAnswer, buildClozeExercise, buildChoiceOptions, buildVocabularyPracticePlan } from "./session.js";
 
 function makeDb(initiallyAnswered = false) {
   let answered = initiallyAnswered ? 1 : 0;
@@ -54,8 +54,8 @@ test("only one of two concurrent claims succeeds", async () => {
 });
 
 
-test("cloze exercise includes a translation hint and masks case-insensitively", () => {
-  assert.deepEqual(buildClozeExercise({word:"elephant",translation:"слон",exampleSentence:"An elephant is a very big animal."}), {prompt:"Вставь пропущенное слово: An _____ is a very big animal.",hint:"Перевод пропущенного слова: слон"});
+test("cloze exercise masks the target without revealing its translation", () => {
+  assert.deepEqual(buildClozeExercise({word:"elephant",translation:"слон",exampleSentence:"An elephant is a very big animal."}), {prompt:"Вставь пропущенное слово: An _____ is a very big animal."});
 });
 
 test("cloze target must match a whole word, not part of another word", () => {
@@ -71,4 +71,41 @@ test("choice options always include the answer once and exclude duplicate distra
   assert.equal(options.length, 4);
   assert.equal(options.filter(x => x.toLowerCase() === "elephant").length, 1);
   assert.ok(options.includes("elephant"));
+});
+
+
+const sampleWords = [
+  {id:1,word:"apple",translation:"яблоко",part_of_speech:"noun",level:"A1",example_sentence:"I eat an apple."},
+  {id:2,word:"bread",translation:"хлеб",part_of_speech:"noun",level:"A1",example_sentence:"We buy bread."},
+  {id:3,word:"water",translation:"вода",part_of_speech:"noun",level:"A1",example_sentence:"Drink some water."}
+];
+
+test("core lesson teaches recognition before active recall, then applies and listens", () => {
+  const plan = buildVocabularyPracticePlan(sampleWords, [], "core");
+  assert.deepEqual(plan.slice(0, 3).map(item => item.type), ["recognize", "recognize", "recognize"]);
+  assert.deepEqual(plan.slice(3, 6).map(item => item.type), ["word_bank", "word_bank", "word_bank"]);
+  assert.deepEqual(plan.slice(6).map(item => item.type), ["cloze", "cloze", "listen", "listen"]);
+  assert.equal(plan[0].answer, "яблоко");
+  assert.equal(plan[3].answer, "apple");
+});
+
+test("review uses recall strength to choose a more active prompt", () => {
+  const words = [
+    {...sampleWords[0], correct_streak: 0},
+    {...sampleWords[1], correct_streak: 3}
+  ];
+  const plan = buildVocabularyPracticePlan(words, [], "review");
+  assert.deepEqual(plan.map(item => item.type), ["recognize", "word_bank"]);
+});
+
+test("listening mode contains only listening exercises", () => {
+  const plan = buildVocabularyPracticePlan(sampleWords, [], "listening");
+  assert.equal(plan.length, 3);
+  assert.ok(plan.every(item => item.type === "listen"));
+});
+
+test("test mode asks for active recall without giving translations as hints", () => {
+  const plan = buildVocabularyPracticePlan(sampleWords, [], "test");
+  assert.ok(plan.every(item => item.type === "word_bank"));
+  assert.ok(plan.every(item => !("hint" in item)));
 });
