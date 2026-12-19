@@ -282,7 +282,32 @@ async function startPathLesson(id,headers,mode="core"){
   showAppPage("path-section");
   const box=$("path-practice"),body=$("path-practice-body");box.hidden=false;body.textContent="Создаём урок…";box.scrollIntoView({behavior:"smooth"});
   const r=await fetch("/api/session/start",{method:"POST",headers,body:JSON.stringify({lesson_id:id,mode})});const d=await r.json();if(!r.ok){body.textContent=d.error||"Не удалось начать урок.";return;}
-  $("path-practice-title").textContent=d.lesson.title;activePathSession={id:d.session_id,questions:d.questions,grammar:d.grammar||[],index:0,wrong:[],retry:false,headers};showAppPage("path-section");$("path-practice").scrollIntoView({behavior:"smooth",block:"start"});renderPathQuestion();
+  $("path-practice-title").textContent=d.lesson.title;const grammarTopics=d.grammar||[];
+  const fallbackTheory={title:d.lesson?.title||"Тема урока",learning_goal:"Понять материал и применить его в упражнениях.",intro:d.lesson?.description||"Сначала познакомься с новыми словами и правилом, затем проверь себя.",sections:grammarTopics.map(g=>({heading:g.title,body:g.explanation})),examples:[],common_errors:[],takeaway:"Старайся не угадывать, а вспоминать ответ самостоятельно."};
+  activePathSession={id:d.session_id,lesson:d.lesson||null,questions:d.questions,grammar:grammarTopics,theory:d.theory||fallbackTheory,index:0,wrong:[],retry:false,headers};showAppPage("path-section");$("path-practice").scrollIntoView({behavior:"smooth",block:"start"});renderLessonIntro();
+}
+function renderLessonIntro(){
+  const s=activePathSession,t=s?.theory,body=$("path-practice-body");if(!s||!t){renderPathQuestion();return;}
+  const sections=Array.isArray(t.sections)?t.sections:[];
+  const examples=Array.isArray(t.examples)?t.examples:[];
+  const errors=Array.isArray(t.common_errors)?t.common_errors:[];
+  let html="<section class='grammar-lesson lesson-intro'><p class='eyebrow'>СНАЧАЛА РАЗБЕРЁМСЯ</p><h3>"+escapeHtml(t.title||s.lesson?.title||"Тема урока")+"</h3>";
+  if(t.learning_goal)html+="<p><b>Цель:</b> "+escapeHtml(t.learning_goal)+"</p>";
+  if(t.intro)html+="<p>"+escapeHtml(t.intro)+"</p>";
+  for(const section of sections.slice(0,5)){
+    const heading=section.title||section.heading||"";
+    const explanation=section.explanation||section.text||section.content||section.body||"";
+    if(heading)html+="<h4>"+escapeHtml(heading)+"</h4>";
+    if(explanation)html+="<p>"+escapeHtml(explanation)+"</p>";
+    if(Array.isArray(section.examples))html+=section.examples.slice(0,2).map(ex=>"<p><b>"+escapeHtml(ex.en||ex.example||"")+"</b>"+(ex.ru?"<br><small>"+escapeHtml(ex.ru)+"</small>":"")+"</p>").join("");
+  }
+  if(examples.length)html+="<h4>Примеры</h4>"+examples.slice(0,4).map(ex=>"<p><b>"+escapeHtml(ex.en||"")+"</b>"+(ex.ru?"<br><small>"+escapeHtml(ex.ru)+"</small>":"")+"</p>").join("");
+  if(errors.length)html+="<h4>Частые ошибки</h4><ul>"+errors.slice(0,4).map(error=>typeof error==="string"?"<li>"+escapeHtml(error)+"</li>":"<li>"+(error.wrong?"<b>"+escapeHtml(error.wrong)+"</b> → ":"")+escapeHtml(error.right||error.description||"")+(error.why?"<br><small>"+escapeHtml(error.why)+"</small>":"")+"</li>").join("")+"</ul>";
+  if(t.takeaway)html+="<p class='feedback'>💡 "+escapeHtml(t.takeaway)+"</p>";
+  html+="<button class='primary' id='begin-lesson-practice'>Перейти к упражнениям →</button></section>";
+  body.innerHTML=html;
+  $("practice-count").textContent="Разбор темы · затем практика";
+  $("begin-lesson-practice").onclick=()=>renderPathQuestion();
 }
 function renderPathQuestion(){
   const s=activePathSession,body=$("path-practice-body");if(!s)return;
