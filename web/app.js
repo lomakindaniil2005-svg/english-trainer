@@ -214,10 +214,17 @@ async function toggleDialogueRecording(){
   status.textContent=error.name==="NotAllowedError"?"Разреши доступ к микрофону в настройках браузера или Telegram.":(error.message||"Не удалось включить микрофон.");
  }
 }
+function renderDialogueHint(){
+ const s=activeDialogue,t=s?.turn;if(!s||!t?.hint)return;
+ const host=$("dialogue-hint");if(!host)return;
+ host.innerHTML="<button type='button' id='dialogue-show-hint' class='answer-button'>Показать подсказку</button>";
+ $("dialogue-show-hint").onclick=()=>{host.textContent="Подсказка: "+t.hint;};
+}
 function renderDialogueTurn(){
  const s=activeDialogue;if(!s)return;const t=s.turn;
  if(activeDialogueRecorder?.state==="recording")activeDialogueRecorder.stop();
- $("dialogue-turn").innerHTML="<div class='dialogue-bubble'><b>"+escapeHtml(t.speaker)+"</b><p>"+escapeHtml(t.bot_message)+"</p></div><p class='dialogue-task'>"+escapeHtml(t.task_ru)+"</p><textarea id='dialogue-answer' class='practice-input' rows='3' placeholder='Напиши ответ на английском…'></textarea><div class='dialogue-voice-actions'><button id='dialogue-record' class='answer-button'>🎙️ Записать ответ</button><p id='dialogue-voice-status' class='muted' aria-live='polite'>Можно написать ответ или надиктовать его.</p></div><button id='dialogue-submit' class='primary'>Ответить</button><p class='dialogue-hint muted'>Подсказка: "+escapeHtml(t.hint)+"</p>";
+ $("dialogue-turn").innerHTML="<div class='dialogue-bubble'><b>"+escapeHtml(t.speaker)+"</b><p>"+escapeHtml(t.bot_message)+"</p></div><p class='dialogue-task'>"+escapeHtml(t.task_ru)+"</p><textarea id='dialogue-answer' class='practice-input' rows='3' placeholder='Напиши ответ на английском…'></textarea><div class='dialogue-voice-actions'><button id='dialogue-record' class='answer-button'>🎙️ Записать ответ</button><p id='dialogue-voice-status' class='muted' aria-live='polite'>Можно написать ответ или надиктовать его.</p></div><button id='dialogue-submit' class='primary'>Ответить</button><p id='dialogue-hint' class='dialogue-hint muted'></p>";
+ renderDialogueHint();
  $("dialogue-record").onclick=toggleDialogueRecording;
  $("dialogue-submit").onclick=answerDialogue;$("dialogue-answer").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();answerDialogue();}});
 }
@@ -225,7 +232,7 @@ async function answerDialogue(){
  const s=activeDialogue,input=$("dialogue-answer"),answer=input.value.trim();if(!answer){input.focus();return;}$("dialogue-submit").disabled=true;
  const r=await fetch("/api/dialogue/answer",{method:"POST",headers:s.headers,body:JSON.stringify({session_id:s.id,answer})}),d=await r.json();
  if(!r.ok){$("dialogue-feedback").innerHTML="<p class='feedback bad'>"+escapeHtml(d.error||"Не удалось проверить ответ.")+"</p>";$("dialogue-submit").disabled=false;return;}
- if(!d.correct){$("dialogue-feedback").innerHTML="<div class='feedback bad'>"+escapeHtml(d.feedback)+"<br><b>Вариант ответа:</b> "+escapeHtml(d.expected)+"<br><small>"+escapeHtml(d.hint)+"</small></div>";input.value="";$("dialogue-submit").disabled=false;input.focus();return;}
+ if(!d.correct){$("dialogue-feedback").innerHTML="<div class='feedback bad'>"+escapeHtml(d.feedback)+"</div><div id='dialogue-retry-hint' class='dialogue-hint muted'></div>";const hintHost=$("dialogue-retry-hint");if(d.hint){hintHost.innerHTML="<button type='button' id='dialogue-retry-show-hint' class='answer-button'>Показать подсказку</button>";$("dialogue-retry-show-hint").onclick=()=>{hintHost.textContent="Подсказка: "+d.hint;};}input.value="";$("dialogue-submit").disabled=false;input.focus();return;}
  $("dialogue-feedback").innerHTML="<div class='feedback'>✓ "+escapeHtml(d.feedback)+"</div><button id='dialogue-next' class='answer-button'>"+(d.done?"Завершить разговор":"Следующая реплика")+"</button>";
  $("dialogue-next").onclick=async()=>{if(d.done){await completeDialogue();return;}s.turn=d.next_turn;s.position=d.position+1;$("dialogue-progress").textContent=s.scenario.cefr_level+" · "+s.scenario.title_ru+" · "+s.position+"/"+s.total;$("dialogue-feedback").innerHTML="";renderDialogueTurn();};
 }
