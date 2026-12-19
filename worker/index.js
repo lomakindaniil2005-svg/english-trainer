@@ -197,8 +197,11 @@ async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
   const header = "📚 <b>" + escapeTelegramHtml(session.title) + "</b>\nВопрос " + (item.position + 1) + " из " + session.total_questions + "\n\n";
   const markup = Array.isArray(options) && options.length
     ? { inline_keyboard: options.slice(0, 8).map((option, index) => [{ text: String(option).slice(0, 55), callback_data: "le:" + sessionId + ":" + (item.position + 1) + ":" + index }]) }
-    : undefined;
-  await sendMessage(env, chatId, header + escapeTelegramHtml(item.prompt) + (markup ? "" : "\n\n✍️ Напиши ответ сообщением."), markup);
+    : { force_reply: true, selective: true, input_field_placeholder: "Напиши ответ на вопрос" };
+  const telegramPrompt = item.exercise_type === "listen"
+    ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\\s*/i, "Напиши английское слово по переводу: ")
+    : item.prompt;
+  await sendMessage(env, chatId, header + escapeTelegramHtml(telegramPrompt) + (Array.isArray(options) && options.length ? "" : "\n\n✍️ Ответь именно на это сообщение."), markup);
   return true;
 }
 
@@ -251,11 +254,13 @@ async function handleTelegramLessonCallback(env, callback, user) {
 }
 
 async function handleTelegramLessonText(env, message, user, text) {
-  if (!text || text.startsWith("/")) return false;
+  if (!text || text.startsWith("/") || message.chat?.type !== "private") return false;
+  const reply = message.reply_to_message;
+  if (!reply?.from?.is_bot || typeof reply.text !== "string") return false;
   const session = await env.DB.prepare("SELECT id FROM lesson_sessions WHERE user_id=? AND status='active' ORDER BY rowid DESC LIMIT 1").bind(user.id).first();
   if (!session) return false;
-  const item = await env.DB.prepare("SELECT position FROM lesson_session_items WHERE session_id=? AND answered=0 ORDER BY position LIMIT 1").bind(session.id).first();
-  if (!item) return false;
+  const item = await env.DB.prepare("SELECT position,prompt FROM lesson_session_items WHERE session_id=? AND answered=0 ORDER BY position LIMIT 1").bind(session.id).first();
+  if (!item || !String(reply.text).includes(String(item.prompt || ""))) return false;
   await answerTelegramLesson(env, user, message.chat.id, session.id, item.position + 1, text);
   return true;
 }
