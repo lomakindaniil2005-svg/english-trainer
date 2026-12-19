@@ -125,7 +125,7 @@ export async function recordLearningAttempt(db, {
        next_review_at,last_response_ms,last_hint_used,estimated_recall,updated_at)
     VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP,datetime('now','+'||?||' hours'),?,?,?,CURRENT_TIMESTAMP)
     ON CONFLICT(user_id,skill_key) DO UPDATE SET
-      half_life_hours=excluded.half_life_hours,
+      half_life_hours=MAX(0.25,MIN(4320,user_skill_memory.half_life_hours*?)),
       attempts=user_skill_memory.attempts+1,
       correct=user_skill_memory.correct+excluded.correct,
       wrong=user_skill_memory.wrong+excluded.wrong,
@@ -166,6 +166,10 @@ export async function prepareLearningAttemptStatements(db, {
   const nowMs = Date.now();
   const update = calculateMemoryUpdate({ prior, nowMs, isCorrect, responseMs, hintUsed });
   const { nextHalfLife, intervalHours, estimatedRecall, latency } = update;
+  // Preserve concurrent interval adjustments: spacing is estimated from the
+  // pre-batch read, but the factor is applied to the value present at commit.
+  const priorHalfLife = clamp(Number(prior?.half_life_hours || 24), MIN_HALF_LIFE_HOURS, MAX_HALF_LIFE_HOURS);
+  const halfLifeFactor = nextHalfLife / priorHalfLife;
   const guard = "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
   const statements = [];
   const wordMatch = /^word:(\d+)$/.exec(skillKey);
@@ -195,7 +199,7 @@ export async function prepareLearningAttemptStatements(db, {
       updated_at=CURRENT_TIMESTAMP
   `).bind(
     userId, skillKey, nextHalfLife, isCorrect ? 1 : 0, isCorrect ? 0 : 1,
-    intervalHours, latency, hintUsed ? 1 : 0, estimatedRecall, claimItemId, claimToken
+    intervalHours, latency, hintUsed ? 1 : 0, estimatedRecall, claimItemId, claimToken, halfLifeFactor
   ));
   return statements;
 }
