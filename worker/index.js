@@ -493,7 +493,7 @@ async function getNextCourseLesson(db,user) {
     const lesson=await db.prepare(`SELECT l.id,l.level,l.unit_number,l.title
       FROM lessons l
       JOIN course_sections section ON section.cefr_level=l.level
-      JOIN course_steps step ON step.section_id=section.id AND step.lesson_id=l.id
+      JOIN course_steps step ON step.section_id=section.id AND step.lesson_id=l.id AND step.step_type='core'
       WHERE l.level=?
         AND NOT EXISTS(SELECT 1 FROM lesson_tests t WHERE t.lesson_id=l.id AND t.user_id=? AND t.passed=1)
       GROUP BY l.id ORDER BY l.unit_number LIMIT 1`).bind(level,user.id).first();
@@ -646,10 +646,10 @@ async function api(request, env) {
   if (request.method === "GET" && url.pathname === "/api/path") {
     const startOrder=courseLevelIndex(normalizeCourseLevel(user.current_level));
     const levelOrder="CASE cefr_level WHEN 'PRE-A1' THEN 0 WHEN 'A1' THEN 1 WHEN 'A2' THEN 2 WHEN 'B1' THEN 3 WHEN 'B2' THEN 4 WHEN 'C1' THEN 5 WHEN 'C2' THEN 6 ELSE 99 END";
-    const sectionRows=await env.DB.prepare("SELECT id,title,cefr_level,sort_order FROM course_sections WHERE cefr_level<>'ARCHIVE' AND "+levelOrder+">=? ORDER BY "+levelOrder).bind(startOrder).all();
+    const sectionRows=await env.DB.prepare("SELECT id,title,cefr_level,sort_order FROM course_sections WHERE cefr_level<>'ARCHIVE' AND "+levelOrder+">=? ORDER BY "+levelOrder+",sort_order,id").bind(startOrder).all();
     const sections=[];let previousSectionCompleted=true;
     for(const section of sectionRows.results||[]){
-      const rows=await env.DB.prepare("SELECT l.id,l.level,l.unit_number,l.title,l.description,COUNT(DISTINCT lw.vocabulary_id) word_count,COUNT(DISTINCT lgt.grammar_topic_id) grammar_count FROM course_steps cs JOIN lessons l ON l.id=cs.lesson_id LEFT JOIN lesson_words lw ON lw.lesson_id=l.id LEFT JOIN lesson_grammar_topics lgt ON lgt.lesson_id=l.id WHERE cs.section_id=? GROUP BY l.id ORDER BY l.sort_order,l.unit_number").bind(section.id).all();
+      const rows=await env.DB.prepare("SELECT l.id,l.level,l.unit_number,l.title,l.description,COUNT(DISTINCT lw.vocabulary_id) word_count,COUNT(DISTINCT lgt.grammar_topic_id) grammar_count,MIN(cs.sort_order) course_sort_order FROM course_steps cs JOIN lessons l ON l.id=cs.lesson_id LEFT JOIN lesson_words lw ON lw.lesson_id=l.id LEFT JOIN lesson_grammar_topics lgt ON lgt.lesson_id=l.id WHERE cs.section_id=? GROUP BY l.id ORDER BY course_sort_order,l.sort_order,l.unit_number").bind(section.id).all();
       if(!(rows.results||[]).length) continue;
       const steps=[];let previousLessonCompleted=previousSectionCompleted;
       for(const l of rows.results||[]){
