@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { claimLessonAnswer, buildClozeExercise, buildChoiceOptions, buildVocabularyPracticePlan } from "./session.js";
+import { claimLessonAnswer, buildClozeExercise, buildChoiceOptions, buildVocabularyPracticePlan, buildDialogueRetryResponse } from "./session.js";
 
 function makeDb(initiallyAnswered = false) {
   let answered = initiallyAnswered ? 1 : 0;
@@ -118,4 +118,13 @@ test("core lesson includes due review after fresh target words", () => {
   ];
   const plan = buildVocabularyPracticePlan(words, [], "core");
   assert.deepEqual(plan.slice(0, 3).map(item => item.vocabulary_id), [1, 2, 3]);
+});
+
+
+test("dialogue retry gives guidance but never returns the expected answer", () => {
+  const response = buildDialogueRetryResponse({expected_answer:"My name is Alex.",hint:"Start with a greeting."}, 2, 5);
+  assert.equal(response.correct, false);
+  assert.equal(response.hint, "Start with a greeting.");
+  assert.equal("expected" in response, false);
+  assert.equal("expected_answer" in response, false);
 });
