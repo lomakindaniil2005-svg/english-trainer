@@ -366,7 +366,7 @@ $("voice-record")?.addEventListener("click",recordVoiceTarget);
 
 // Переключение между самостоятельными экранами приложения.
 const appPages = {
-  home: ["home", "stats", "placement-section", "placement"],
+  home: ["home", "stats", "quick-actions", "placement-section", "placement"],
   "path-section": ["path-section", "path-practice"],
   "review-section": ["review-section"],
   voice: ["dialogue-section", "voice"],
@@ -385,6 +385,11 @@ function showAppPage(page) {
   });
   window.scrollTo({ top: 0, behavior: "auto" });
 }
+document.querySelectorAll("[data-open-page]").forEach(button => button.addEventListener("click", () => {
+  showAppPage(button.dataset.openPage);
+  const target = button.dataset.openPage === "voice" ? $("dialogue-section") : $(button.dataset.openPage);
+  target?.scrollIntoView({ behavior: "smooth", block: "start" });
+}));
 document.querySelectorAll(".bottom-nav a").forEach(link => link.addEventListener("click", event => {
   event.preventDefault();
   showAppPage(link.getAttribute("href").slice(1));
