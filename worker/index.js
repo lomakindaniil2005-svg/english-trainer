@@ -187,21 +187,31 @@ async function handleWebhook(request, env) {
   }
   const rawText = (message.text || "").trim();
   const text = keyboardCommands[rawText] || rawText;
+  const configuredAppUrl = String(env.PUBLIC_APP_URL || "https://english-trainer.lomakindaniil2005.workers.dev/").trim();
+  let appUrl = "https://english-trainer.lomakindaniil2005.workers.dev/";
+  try {
+    const parsedAppUrl = new URL(configuredAppUrl);
+    if (parsedAppUrl.protocol === "https:") appUrl = parsedAppUrl.toString();
+  } catch {
+    console.warn("PUBLIC_APP_URL is invalid; using the canonical Mini App URL");
+  }
+  const appButton = { inline_keyboard: [[{ text: "🚀 Открыть Lera English", web_app: { url: appUrl } }]] };
   if (text.startsWith("/start")) {
     const keyboard = {
       keyboard: [
+        [{ text: "🚀 Открыть приложение", web_app: { url: appUrl } }],
         [{ text: "📚 Учиться" }, { text: "🎙️ Голос" }],
         [{ text: "📊 Прогресс" }, { text: "🎯 Цель" }],
         [{ text: "🏆 Рейтинг" }, { text: "❓ Помощь" }]
       ],
       resize_keyboard: true,
       is_persistent: true,
-      input_field_placeholder: "Выбери раздел Lera English"
+      input_field_placeholder: "Открой приложение или выбери раздел"
     };
     await telegram("setMyCommands", env.TELEGRAM_BOT_TOKEN, { commands: [{command:"start",description:"Открыть главное меню"},{command:"study",description:"Продолжить обучение"},{command:"voice",description:"Голосовая практика"},{command:"goal",description:"Изменить дневную цель"},{command:"progress",description:"Посмотреть прогресс"},{command:"leaderboard",description:"Рейтинг участников"},{command:"help",description:"Помощь"}] });
     await telegram("setMyDescription", env.TELEGRAM_BOT_TOKEN, { description:"Lera English — твой личный тренажёр английского. Учись каждый день: слова, грамматика, произношение, тесты, уровни и соревнование с другими участниками. Выбери свою цель и двигайся к свободному английскому небольшими шагами." });
     await telegram("setMyShortDescription", env.TELEGRAM_BOT_TOKEN, { short_description:"Английский каждый день: слова, произношение, грамматика и личный прогресс." });
-    await telegram("setChatMenuButton", env.TELEGRAM_BOT_TOKEN, { chat_id: message.chat.id, menu_button:{type:"default"} });
+    await telegram("setChatMenuButton", env.TELEGRAM_BOT_TOKEN, { chat_id: message.chat.id, menu_button:{type:"web_app",text:"Открыть Lera English",web_app:{url:appUrl}} });
     await sendMessage(env, message.chat.id, `Привет, ${user.display_name}! 👋
 
 Добро пожаловать в <b>Lera English</b> — твой личный тренажёр английского.
@@ -213,7 +223,7 @@ async function handleWebhook(request, env) {
 
 Начни с определения уровня или сразу открой свой учебный путь.
 
-Выбирай, как удобнее заниматься: прямо в Telegram с помощью кнопок или в приложении — основные функции доступны в обоих форматах.`, keyboard);
+🚀 Нажми «Открыть приложение» под полем ввода или кнопку меню Telegram, чтобы перейти к полному учебному маршруту. Команды и быстрые действия останутся доступны здесь.`, keyboard);
     if (text.startsWith("/start voice")) await startVoiceSession(env, message.chat.id, user);
   } else if (text.startsWith("/voice")) {
     await startVoiceSession(env, message.chat.id, user);
@@ -239,7 +249,7 @@ async function handleWebhook(request, env) {
   } else if (text.startsWith("/progress")) {
     const row = await env.DB.prepare("SELECT COUNT(*) AS learned FROM user_word_progress WHERE user_id = ? AND status IN ('learned','learning')").bind(user.id).first();
     const xp = await env.DB.prepare("SELECT COALESCE(SUM(xp_delta),0) AS xp FROM user_activity WHERE user_id = ?").bind(user.id).first();
-    await sendMessage(env, message.chat.id, `📚 Выучено слов: ${row?.learned || 0}\n⭐ Опыт: ${xp?.xp || 0}\n🎯 Цель в день: ${user.daily_word_goal}`);
+    await sendMessage(env, message.chat.id, `📚 Выучено слов: ${row?.learned || 0}\n⭐ Опыт: ${xp?.xp || 0}\n🎯 Цель в день: ${user.daily_word_goal}`, appButton);
   } else if (text.startsWith("/leaderboard")) {
     const rows = await env.DB.prepare(`SELECT u.display_name, COALESCE(SUM(a.xp_delta),0) AS xp
       FROM users u LEFT JOIN user_activity a ON a.user_id=u.id AND a.created_at >= datetime('now','-7 days')
@@ -268,11 +278,12 @@ async function handleWebhook(request, env) {
       } else {
         await env.DB.batch(rows.results.map(v=>env.DB.prepare("INSERT OR IGNORE INTO user_word_progress(user_id,vocabulary_id,status) VALUES(?,?,'new')").bind(user.id,v.id)));
         const body=rows.results.map((v,i)=>`${i+1}. <b>${escapeTelegramHtml(v.word)}</b> — ${escapeTelegramHtml(v.translation)}${v.transcription ? " ["+escapeTelegramHtml(v.transcription)+"]" : ""}${v.example_sentence ? "\n<i>"+escapeTelegramHtml(v.example_sentence)+"</i>" : ""}`).join("\n\n");
-        await sendMessage(env,message.chat.id,"📚 <b>"+escapeTelegramHtml(lesson.title)+"</b>\n\n"+body+"\n\nПовторяй вслух и заверши урок в разделе «Курс».");
+        await sendMessage(env,message.chat.id,"📚 <b>"+escapeTelegramHtml(lesson.title)+"</b>\n\n"+body+"\n\nПовторяй вслух и заверши урок в разделе «Курс».",appButton);
       }
     }
+    await sendMessage(env,message.chat.id,"В Mini App доступны интерактивные упражнения, грамматика и повторение.",appButton);
   } else if (text.startsWith("/help")) {
-    await sendMessage(env, message.chat.id, "<b>Lera English — обучение английскому</b>\n📚 Учиться — слова и уроки на сегодня\n🎙️ Голос — практика произношения\n📊 Прогресс — выученные слова и XP\n🎯 Цель — настройка ежедневной нагрузки\n🏆 Рейтинг — результаты за 7 дней\n\nГрамматика и новые слова изучаются внутри последовательного курса. Открой Mini App, чтобы продолжить урок.");
+    await sendMessage(env, message.chat.id, "<b>Lera English — обучение английскому</b>\n📚 Учиться — слова и уроки на сегодня\n🎙️ Голос — практика произношения\n📊 Прогресс — выученные слова и XP\n🎯 Цель — настройка ежедневной нагрузки\n🏆 Рейтинг — результаты за 7 дней\n\nГрамматика и новые слова изучаются внутри последовательного курса.", appButton);
   } else {
     await sendMessage(env, message.chat.id, "Не нашёл такую команду. Напиши /help — покажу возможности Lera English.");
   }
