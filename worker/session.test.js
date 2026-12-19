@@ -59,7 +59,7 @@ test("cloze exercise includes a translation hint and masks case-insensitively", 
 });
 
 test("cloze target must match a whole word, not part of another word", () => {
-  assert.equal(buildClozeExercise({word:"an",translation:"артикль",exampleSentence:"An elephant is a very big animal."}), null);
+  assert.equal(buildClozeExercise({word:"nim",translation:"часть слова",exampleSentence:"An elephant is a very big animal."}), null);
 });
 
 test("cloze generation declines when the target is absent", () => {
