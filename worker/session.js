@@ -10,3 +10,21 @@ export async function claimLessonAnswer(db, { itemId, isCorrect, answer }) {
 
   return Number(result?.meta?.changes || 0) === 1;
 }
+
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Build a cloze only when the target appears as a complete word/phrase. */
+export function buildClozeExercise({ word, translation, exampleSentence }) {
+  const target = String(word || "").trim();
+  const sentence = String(exampleSentence || "");
+  if (!target || !sentence) return null;
+  const pattern = new RegExp("(^|[^\\p{L}\\p{N}])(" + escapeRegExp(target) + ")(?=$|[^\\p{L}\\p{N}])", "iu");
+  if (!pattern.test(sentence)) return null;
+  return {
+    prompt: "Вставь пропущенное слово: " + sentence.replace(pattern, "$1_____"),
+    hint: translation ? "Перевод пропущенного слова: " + String(translation) : null
+  };
+}

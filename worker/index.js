@@ -1,5 +1,6 @@
 import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText } from "./voice.js";
 import { awardXp } from "./xp.js";
+import { buildClozeExercise } from "./session.js";
 import { rankAdaptiveItems, prepareLearningAttemptStatements, prepareIrtLiteStatements } from "./learning.js";
 import { COURSE_LEVELS, normalizeCourseLevel, courseLevelIndex } from "./curriculum.js";
 import { STATIC_FILES } from "./static-files.js";
@@ -189,7 +190,7 @@ async function callTelegramLearningApi(env, user, pathname, body) {
 async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
   const session = await env.DB.prepare("SELECT s.id,s.lesson_id,s.total_questions,l.title FROM lesson_sessions s JOIN lessons l ON l.id=s.lesson_id WHERE s.id=? AND s.user_id=? AND s.status='active'").bind(sessionId, userId).first();
   if (!session) return false;
-  const item = await env.DB.prepare("SELECT id,position,exercise_type,prompt,options_json FROM lesson_session_items WHERE session_id=? AND answered=0 ORDER BY position LIMIT 1").bind(sessionId).first();
+  const item = await env.DB.prepare("SELECT i.id,i.position,i.exercise_type,i.prompt,i.options_json,v.translation AS vocabulary_translation FROM lesson_session_items i LEFT JOIN vocabulary v ON v.id=i.vocabulary_id WHERE i.session_id=? AND i.answered=0 ORDER BY i.position LIMIT 1").bind(sessionId).first();
   if (!item) return false;
   let options = [];
   try { options = JSON.parse(item.options_json || "[]"); } catch { options = []; }
@@ -200,7 +201,8 @@ async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
   const telegramPrompt = item.exercise_type === "listen"
     ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\s*/i, "Напиши английское слово по переводу: ")
     : item.prompt;
-  await sendMessage(env, chatId, header + escapeTelegramHtml(telegramPrompt) + (Array.isArray(options) && options.length ? "" : "\n\n✍️ Ответь именно на это сообщение."), markup);
+  const clozeHint = item.exercise_type === "cloze" && item.vocabulary_translation ? "\n\n💡 Подсказка: " + escapeTelegramHtml(item.vocabulary_translation) : "";
+  await sendMessage(env, chatId, header + escapeTelegramHtml(telegramPrompt) + clozeHint + (Array.isArray(options) && options.length ? "" : "\n\n✍️ Ответь именно на это сообщение."), markup);
   return true;
 }
 
@@ -660,7 +662,7 @@ async function api(request, env) {
     if(!rows.results?.length)return json({error:mode==="review"?"В этом уроке пока нет слов, которым пора повторение.":"В этом уроке пока нет слов для упражнения."},400);
     const rankedItems=rankAdaptiveItems(rows.results||[]);const dueVocabularyRows=(mode==="review"?rankedItems.filter(w=>Number(w.is_due)===1):rankedItems).slice(0,17);
     const translations=dueVocabularyRows.map(x=>x.translation);
-    const sequence=mode==="legendary"?["translate","cloze","listen"]:mode==="listening"?["listen"]:["recognize","word_bank","translate","cloze","listen"];const vocabularyQuestions=dueVocabularyRows.map((w,i)=>{const type=sequence[i%sequence.length],prompt=type==="recognize"?"Выбери перевод слова: "+w.word:type==="word_bank"?"Напиши английское слово по переводу: "+w.translation:type==="listen"?"Прослушай слово и напиши его: "+w.translation:type==="cloze"&&w.example_sentence?"Вставь пропущенное слово: "+w.example_sentence.split(w.word).join("_____"):"Переведи на английский: "+w.translation;const options=type==="recognize"?[w.translation,...translations.filter(x=>x!==w.translation).sort(()=>Math.random()-.5).slice(0,3)].sort(()=>Math.random()-.5):null;return {id:w.id,vocabulary_id:w.id,type,prompt,answer:type==="recognize"?w.translation:w.word,options,example:w.example_sentence};});
+    const sequence=mode==="legendary"?["translate","cloze","listen"]:mode==="listening"?["listen"]:["recognize","word_bank","translate","cloze","listen"];const vocabularyQuestions=dueVocabularyRows.map((w,i)=>{const plannedType=sequence[i%sequence.length],cloze=plannedType==="cloze"?buildClozeExercise({word:w.word,translation:w.translation,exampleSentence:w.example_sentence}):null,type=plannedType==="cloze"&&!cloze?"translate":plannedType,prompt=type==="recognize"?"Выбери перевод слова: "+w.word:type==="word_bank"?"Напиши английское слово по переводу: "+w.translation:type==="listen"?"Прослушай слово и напиши его: "+w.translation:type==="cloze"?cloze.prompt:"Переведи на английский: "+w.translation;const options=type==="recognize"?[w.translation,...translations.filter(x=>x!==w.translation).sort(()=>Math.random()-.5).slice(0,3)].sort(()=>Math.random()-.5):null;return {id:w.id,vocabulary_id:w.id,type,prompt,answer:type==="recognize"?w.translation:w.word,options,example:w.example_sentence,hint:cloze?.hint||null};});
     const theoryRow=await env.DB.prepare("SELECT lesson_id,level,title,learning_goal,intro,sections_json,examples_json,common_errors_json,takeaway,content_version FROM lesson_theory WHERE lesson_id=?").bind(lid).first();
     const theory=theoryRow?{lesson_id:theoryRow.lesson_id,level:theoryRow.level,title:theoryRow.title,learning_goal:theoryRow.learning_goal,intro:theoryRow.intro,sections:JSON.parse(theoryRow.sections_json||"[]"),examples:JSON.parse(theoryRow.examples_json||"[]"),common_errors:JSON.parse(theoryRow.common_errors_json||"[]"),takeaway:theoryRow.takeaway,content_version:theoryRow.content_version}:null;
     const grammar=mode==="review"&&lesson.level==="Review"?await env.DB.prepare("SELECT DISTINCT gt.id,gt.title,gt.level,gt.explanation,gt.examples_json,NULL teaching_note FROM grammar_topics gt JOIN lesson_grammar_questions gq ON gq.grammar_topic_id=gt.id JOIN user_skill_memory m ON m.user_id=? AND m.skill_key='grammar:'||gt.id WHERE m.next_review_at<=datetime('now') ORDER BY gt.level,gt.title").bind(user.id).all():await env.DB.prepare("SELECT gt.id,gt.title,gt.level,gt.explanation,gt.examples_json,lgt.teaching_note FROM lesson_grammar_topics lgt JOIN grammar_topics gt ON gt.id=lgt.grammar_topic_id WHERE lgt.lesson_id=? ORDER BY lgt.sort_order,gt.id").bind(lid).all();
@@ -672,7 +674,7 @@ async function api(request, env) {
     const sid=crypto.randomUUID(),types=mode==="legendary"?["translate","cloze","listen"]:["recognize","word_bank","translate","cloze","listen"];
     await env.DB.prepare("INSERT INTO lesson_sessions(id,user_id,lesson_id,step_type,total_questions) VALUES(?,?,?,?,?)").bind(sid,user.id,lid,mode,qs.length).run();
     await env.DB.batch(qs.map((q,i)=>env.DB.prepare("INSERT INTO lesson_session_items(session_id,vocabulary_id,exercise_type,prompt,expected_answer,options_json,position,grammar_question_id) VALUES(?,?,?,?,?,?,?,?)").bind(sid,q.vocabulary_id||q.id,q.type,q.prompt,q.answer,q.options?JSON.stringify(q.options):null,i,q.grammar_question_id||null)));
-    return json({session_id:sid,lesson,theory,grammar:grammar.results||[],questions:qs.map((q,i)=>({position:i+1,type:q.type,prompt:q.prompt,options:q.options,example:q.example,speak:q.type==="listen"?q.answer:undefined}))});
+    return json({session_id:sid,lesson,theory,grammar:grammar.results||[],questions:qs.map((q,i)=>({position:i+1,type:q.type,prompt:q.prompt,options:q.options,example:q.example,hint:q.hint||null,speak:q.type==="listen"?q.answer:undefined}))});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/answer"){
     const b=await request.json(),sid=String(b.session_id||""),pos=Number(b.position),answer=String(b.answer||"").trim(),responseMs=Number.isFinite(Number(b.response_ms))?Math.max(0,Math.min(180000,Number(b.response_ms))):null,hintUsed=b.hint_used===true,s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();
