@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { claimLessonAnswer } from "./session.js";
+import { claimLessonAnswer, buildClozeExercise } from "./session.js";
 
 function makeDb(initiallyAnswered = false) {
   let answered = initiallyAnswered ? 1 : 0;
@@ -51,4 +51,17 @@ test("only one of two concurrent claims succeeds", async () => {
     claimLessonAnswer(db, { itemId: 42, isCorrect: true, answer: "hello" })
   ]);
   assert.equal(results.filter(Boolean).length, 1);
+});
+
+
+test("cloze exercise includes a translation hint and masks case-insensitively", () => {
+  assert.deepEqual(buildClozeExercise({word:"elephant",translation:"слон",exampleSentence:"An elephant is a very big animal."}), {prompt:"Вставь пропущенное слово: An _____ is a very big animal.",hint:"Перевод пропущенного слова: слон"});
+});
+
+test("cloze target must match a whole word, not part of another word", () => {
+  assert.equal(buildClozeExercise({word:"an",translation:"артикль",exampleSentence:"An elephant is a very big animal."}), null);
+});
+
+test("cloze generation declines when the target is absent", () => {
+  assert.equal(buildClozeExercise({word:"elephant",translation:"слон",exampleSentence:"A whale is a very big animal."}), null);
 });
