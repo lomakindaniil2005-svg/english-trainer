@@ -227,6 +227,46 @@ export function rankAdaptiveItems(items, targetProbability = 0.78) {
   });
 }
 
+
+export async function prepareIrtLiteStatements(db, {
+  userId, skillKey, isCorrect, claimItemId, claimToken
+}) {
+  if (!userId || !skillKey || !claimItemId || !claimToken) return [];
+  const [learner, item] = await Promise.all([
+    db.prepare("SELECT strength FROM user_skill_state WHERE user_id=? AND skill_key=?").bind(userId, skillKey).first(),
+    db.prepare("SELECT difficulty FROM skill_difficulty WHERE skill_key=?").bind(skillKey).first()
+  ]);
+  const theta = logit(Number(learner?.strength ?? 0.5));
+  const difficulty = clampIrt(Number(item?.difficulty ?? 0));
+  const probability = logistic(theta - difficulty);
+  const observed = isCorrect ? 1 : 0;
+  const nextTheta = clampIrt(theta + 0.15 * (observed - probability));
+  const difficultyDelta = 0.05 * (probability - observed);
+  const nextStrength = logistic(nextTheta);
+  const strengthDelta = nextStrength - Number(learner?.strength ?? 0.5);
+  const guard = "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+  return [
+    db.prepare(`
+      INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at)
+      SELECT ?,?,?,1,?,CURRENT_TIMESTAMP WHERE ${guard}
+      ON CONFLICT(user_id,skill_key) DO UPDATE SET
+        strength=MAX(0.05,MIN(0.99,user_skill_state.strength+?)),
+        attempts=user_skill_state.attempts+1,
+        correct=user_skill_state.correct+excluded.correct,
+        updated_at=CURRENT_TIMESTAMP
+    `).bind(userId, skillKey, nextStrength, observed, claimItemId, claimToken, strengthDelta),
+    db.prepare(`
+      INSERT INTO skill_difficulty(skill_key,difficulty,attempts,correct,updated_at)
+      SELECT ?,?,1,?,CURRENT_TIMESTAMP WHERE ${guard}
+      ON CONFLICT(skill_key) DO UPDATE SET
+        difficulty=MAX(-3,MIN(3,skill_difficulty.difficulty+?)),
+        attempts=skill_difficulty.attempts+1,
+        correct=skill_difficulty.correct+excluded.correct,
+        updated_at=CURRENT_TIMESTAMP
+    `).bind(skillKey, difficulty, observed, claimItemId, claimToken, difficultyDelta)
+  ];
+}
+
 export async function updateIrtLite(db, { userId, skillKey, isCorrect }) {
   if (!userId || !skillKey) return null;
   const [learner, item] = await Promise.all([
