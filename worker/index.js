@@ -538,7 +538,7 @@ async function api(request, env) {
     if(s.status!=="active")return json({error:"Session is not active"},409);
     const it=await env.DB.prepare("SELECT * FROM lesson_session_items WHERE session_id=? AND position=? AND answered=0").bind(sid,pos-1).first();
     if(!it)return json({error:"Question unavailable"},400);
-    const norm=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\\s+/g," "),ok=norm(answer)===norm(it.expected_answer);
+    const norm=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," "),ok=norm(answer)===norm(it.expected_answer);
     const claimToken=crypto.randomUUID();
     const guard="EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
     const statements=[
