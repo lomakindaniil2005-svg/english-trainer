@@ -4,6 +4,27 @@ tg?.expand();
 const initData = tg?.initData || "";
 const isDemo = new URLSearchParams(window.location.search).get("demo") === "1";
 const headers = { "content-type": "application/json", authorization: initData ? `tma ${initData}` : "" };
+
+function syncTelegramTheme() {
+  const dark = tg?.colorScheme === "dark";
+  document.body.classList.toggle("telegram-dark", dark);
+  const params = tg?.themeParams || {};
+  const root = document.documentElement;
+  if (params.bg_color) root.style.setProperty("--telegram-bg", params.bg_color);
+  if (params.text_color) root.style.setProperty("--telegram-text", params.text_color);
+  if (params.hint_color) root.style.setProperty("--telegram-hint", params.hint_color);
+  if (params.secondary_bg_color) root.style.setProperty("--telegram-card", params.secondary_bg_color);
+  if (params.button_color) root.style.setProperty("--telegram-accent", params.button_color);
+}
+syncTelegramTheme();
+tg?.onEvent?.("themeChanged", syncTelegramTheme);
+tg?.onEvent?.("viewportChanged", () => {
+  document.documentElement.style.setProperty("--telegram-viewport-height", (tg.viewportHeight || window.innerHeight) + "px");
+});
+document.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (button && !button.disabled) tg?.HapticFeedback?.impactOccurred?.("light");
+});
 const $ = id => document.getElementById(id);
 let selectedGoal = 10;
 const setGoal = value => {
