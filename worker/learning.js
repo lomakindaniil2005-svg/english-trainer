@@ -149,6 +149,57 @@ export async function recordLearningAttempt(db, {
   };
 }
 
+
+/**
+ * Build learning-memory writes for inclusion in the same D1 batch as the
+ * answer claim. Reads are intentionally performed before the batch; every
+ * resulting write is guarded by the unique item submission token.
+ */
+export async function prepareLearningAttemptStatements(db, {
+  userId, skillKey, isCorrect, responseMs = null, hintUsed = false,
+  claimItemId, claimToken
+}) {
+  if (!userId || !skillKey || !claimItemId || !claimToken) return [];
+  const prior = await db.prepare(
+    "SELECT * FROM user_skill_memory WHERE user_id=? AND skill_key=?"
+  ).bind(userId, skillKey).first();
+  const nowMs = Date.now();
+  const update = calculateMemoryUpdate({ prior, nowMs, isCorrect, responseMs, hintUsed });
+  const { nextHalfLife, intervalHours, estimatedRecall, latency } = update;
+  const guard = "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+  const statements = [];
+  const wordMatch = /^word:(\d+)$/.exec(skillKey);
+  if (wordMatch) {
+    statements.push(db.prepare(
+      `UPDATE user_word_progress
+       SET next_review_at=datetime('now','+'||?||' hours')
+       WHERE user_id=? AND vocabulary_id=? AND ${guard}`
+    ).bind(intervalHours, userId, Number(wordMatch[1]), claimItemId, claimToken));
+  }
+  statements.push(db.prepare(`
+    INSERT INTO user_skill_memory
+      (user_id,skill_key,half_life_hours,attempts,correct,wrong,last_practiced_at,
+       next_review_at,last_response_ms,last_hint_used,estimated_recall,updated_at)
+    SELECT ?,?,?,1,?,?,CURRENT_TIMESTAMP,datetime('now','+'||?||' hours'),?,?,?,CURRENT_TIMESTAMP
+    WHERE ${guard}
+    ON CONFLICT(user_id,skill_key) DO UPDATE SET
+      half_life_hours=excluded.half_life_hours,
+      attempts=user_skill_memory.attempts+1,
+      correct=user_skill_memory.correct+excluded.correct,
+      wrong=user_skill_memory.wrong+excluded.wrong,
+      last_practiced_at=CURRENT_TIMESTAMP,
+      next_review_at=excluded.next_review_at,
+      last_response_ms=excluded.last_response_ms,
+      last_hint_used=excluded.last_hint_used,
+      estimated_recall=excluded.estimated_recall,
+      updated_at=CURRENT_TIMESTAMP
+  `).bind(
+    userId, skillKey, nextHalfLife, isCorrect ? 1 : 0, isCorrect ? 0 : 1,
+    intervalHours, latency, hintUsed ? 1 : 0, estimatedRecall, claimItemId, claimToken
+  ));
+  return statements;
+}
+
 // Interpretable Rasch-style IRT-lite baseline. Item difficulty is shared;
 // learner ability remains per-user in user_skill_state.
 function logistic(value) {
