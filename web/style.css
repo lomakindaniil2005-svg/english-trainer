@@ -273,3 +273,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .bottom-nav a span:last-child { font-size: 8px; }
   .bottom-nav { padding: 6px 5px; }
 }
+
+
+.ring {
+  position: relative;
+  border: 0;
+  background: conic-gradient(var(--gold) var(--progress, 0%), rgba(255,255,255,.2) 0);
+}
+.ring::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: #287458;
+}
+.ring span { position: relative; z-index: 1; }
