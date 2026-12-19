@@ -103,7 +103,7 @@ async function synthesizeVoice(env, text) {
   return await response.arrayBuffer();
 }
 
-async function sendVoice(env, chatId, text) {
+export async function sendLessonAudioSample(env, chatId, text) {
   const audio = await synthesizeVoice(env, text);
   const form = new FormData();
   form.append("chat_id", String(chatId));
@@ -151,7 +151,7 @@ export async function startVoiceSession(env, chatId, user) {
       ? "Послушай образец и отправь голосовое. Azure проверит фонемы и плавность речи."
       : "Отправь голосовое. Whisper распознает сказанное и сравнит текст с заданием; точность отдельных звуков не измеряется.";
     await sendMessage(env, chatId, `🎧 <b>Слово для тренировки:</b> ${escapeHtml(target.word)}\n\n${instruction}`);
-    if (azureReady) await sendVoice(env, chatId, target.word);
+    if (azureReady) await sendLessonAudioSample(env, chatId, target.word);
     else await sendMessage(env, chatId, "🔊 Образец: " + escapeHtml(target.word) + "\nПока можно прослушать образец в приложении через кнопку «Прослушать».");
   } catch (error) {
     await sendMessage(env, chatId, `⚠️ Не удалось запустить голосовую практику. ${escapeHtml(error.message || "Попробуй позже.")}`);
@@ -290,7 +290,7 @@ export async function processVoiceReply(env, message, user) {
     if (!passed) {
       lines.push("\nПопробуем ещё раз. Послушай образец и отправь новое голосовое.");
       await sendMessage(env,chatId,lines.join("\n"));
-      if (env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION) await sendVoice(env,chatId,session.word);
+      if (env.AZURE_SPEECH_KEY && env.AZURE_SPEECH_REGION) await sendLessonAudioSample(env,chatId,session.word);
       return;
     }
 
