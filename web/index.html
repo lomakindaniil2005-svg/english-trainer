@@ -16,6 +16,14 @@
     <div id="demo-banner" class="demo-banner" hidden><b>ДЕМО-РЕЖИМ</b><span>Пробный урок без регистрации. Результаты не сохраняются.</span></div>
     <section class="goal card hero-card" id="home"><div><p class="muted">ТВОЯ ЦЕЛЬ НА СЕГОДНЯ</p><strong id="goal">10 слов</strong><p id="status" class="muted">Загружаем твой прогресс…</p><button id="start-study" class="primary">Начать занятие</button></div><div class="ring"><span id="percent">0%</span></div></section>
     <section class="stats" id="stats"><div class="card"><span>📚</span><strong id="learned">0</strong><small>Выучено слов</small></div><div class="card"><span>⭐</span><strong id="xp">0</strong><small>Опыт</small></div><div class="card"><span>🔁</span><strong id="due">0</strong><small>На повторение</small></div><div class="card"><span>🔥</span><strong id="streak">0</strong><small>Дней подряд</small></div></section>
+    <section class="card quick-actions" id="quick-actions">
+      <div class="quick-actions-head"><div><p class="eyebrow">ТВОЙ СЛЕДУЮЩИЙ ШАГ</p><h2>Как будем заниматься?</h2></div><span class="quick-spark">✦</span></div>
+      <div class="quick-actions-grid">
+        <button class="quick-action" data-open-page="path-section"><span class="quick-action-icon">📚</span><b>Новый урок</b><small>Слова и грамматика</small></button>
+        <button class="quick-action" data-open-page="review-section"><span class="quick-action-icon">🔁</span><b>Повторение</b><small>Закрепить изученное</small></button>
+        <button class="quick-action" data-open-page="voice"><span class="quick-action-icon">💬</span><b>Общение</b><small>Говорить увереннее</small></button>
+      </div>
+    </section>
     <section class="card" id="placement-section"><h2>Входная диагностика</h2><p class="muted">Короткий тест словаря, чтобы выбрать стартовый уровень.</p><button id="start-placement" class="primary">Определить мой уровень</button></section><section class="card" id="placement" hidden><h2>Входной тест</h2><div id="placement-body"></div></section><section class="card path-card" id="path-section"><div class="path-head"><h2>Твой курс</h2><strong id="hearts">❤️ 5</strong></div><div id="path" class="path-list">Загружаем тропу…</div></section>
     <section class="card" id="review-section"><h2>Повторение</h2><p class="muted">Закрепи слова и выражения, которые пора повторить.</p><div id="review-refresh"></div></section>
     <section class="card" id="path-practice" hidden><div class="path-head"><h2 id="path-practice-title">Урок</h2><span id="practice-count"></span></div><div id="path-practice-body"></div></section>
