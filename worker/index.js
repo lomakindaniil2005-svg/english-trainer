@@ -190,7 +190,7 @@ async function callTelegramLearningApi(env, user, pathname, body) {
 async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
   const session = await env.DB.prepare("SELECT s.id,s.lesson_id,s.total_questions,l.title FROM lesson_sessions s JOIN lessons l ON l.id=s.lesson_id WHERE s.id=? AND s.user_id=? AND s.status='active'").bind(sessionId, userId).first();
   if (!session) return false;
-  const item = await env.DB.prepare("SELECT i.id,i.position,i.exercise_type,i.prompt,i.options_json,i.expected_answer,i.vocabulary_id,i.grammar_question_id,v.translation AS vocabulary_translation FROM lesson_session_items i LEFT JOIN vocabulary v ON v.id=i.vocabulary_id WHERE i.session_id=? AND i.answered=0 ORDER BY i.position LIMIT 1").bind(sessionId).first();
+  const item = await env.DB.prepare("SELECT i.id,i.position,i.exercise_type,i.prompt,i.options_json,i.expected_answer,i.vocabulary_id,i.grammar_question_id,v.translation AS vocabulary_translation,v.part_of_speech,v.level AS vocabulary_level FROM lesson_session_items i LEFT JOIN vocabulary v ON v.id=i.vocabulary_id WHERE i.session_id=? AND i.answered=0 ORDER BY i.position LIMIT 1").bind(sessionId).first();
   if (!item) return false;
   let options = [];
   try { options = JSON.parse(item.options_json || "[]"); } catch { options = []; }
@@ -200,7 +200,7 @@ async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
       const rows = await env.DB.prepare("SELECT correct_answer FROM lesson_grammar_questions WHERE id<>? ORDER BY RANDOM() LIMIT 12").bind(item.grammar_question_id).all();
       distractors = (rows.results || []).map(x => x.correct_answer);
     } else {
-      const rows = await env.DB.prepare("SELECT word,translation FROM vocabulary WHERE id<>? ORDER BY RANDOM() LIMIT 20").bind(item.vocabulary_id || 0).all();
+      const rows = await env.DB.prepare("SELECT word,translation FROM vocabulary WHERE id<>? AND part_of_speech=? AND level=? ORDER BY RANDOM() LIMIT 30").bind(item.vocabulary_id || 0, item.part_of_speech || "", item.vocabulary_level || "").all();
       distractors = (rows.results || []).map(x => item.exercise_type === "recognize" ? x.translation : x.word);
     }
     options = buildChoiceOptions(item.expected_answer, distractors, 4);
@@ -670,7 +670,7 @@ async function api(request, env) {
     await env.DB.prepare("UPDATE user_hearts SET hearts=5,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND hearts=0 AND updated_at<datetime('now','-24 hours')").bind(user.id).run();
     const heart=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
     // Hearts are a game signal, never a gate: learners can always continue studying.
-    const rows=await env.DB.prepare("SELECT v.id,v.word,v.translation,v.example_sentence,v.example_translation,COALESCE(p.repetitions,0) repetitions,COALESCE(p.correct_streak,0) correct_streak,p.next_review_at,p.last_reviewed_at,CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at<=datetime('now') THEN 1 ELSE 0 END is_due,COALESCE(us.strength,0.5) skill_strength,COALESCE(sd.difficulty,0) difficulty FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=? LEFT JOIN user_skill_state us ON us.user_id=? AND us.skill_key='word:'||v.id LEFT JOIN skill_difficulty sd ON sd.skill_key='word:'||v.id WHERE lw.lesson_id=? ORDER BY is_due DESC,COALESCE(p.repetitions,0),RANDOM()").bind(user.id,user.id,lid).all();
+    const rows=await env.DB.prepare("SELECT v.id,v.word,v.translation,v.example_sentence,v.example_translation,v.part_of_speech,v.level,COALESCE(p.repetitions,0) repetitions,COALESCE(p.correct_streak,0) correct_streak,p.next_review_at,p.last_reviewed_at,CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at<=datetime('now') THEN 1 ELSE 0 END is_due,COALESCE(us.strength,0.5) skill_strength,COALESCE(sd.difficulty,0) difficulty FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=? LEFT JOIN user_skill_state us ON us.user_id=? AND us.skill_key='word:'||v.id LEFT JOIN skill_difficulty sd ON sd.skill_key='word:'||v.id WHERE lw.lesson_id=? ORDER BY is_due DESC,COALESCE(p.repetitions,0),RANDOM()").bind(user.id,user.id,lid).all();
     if(!rows.results?.length)return json({error:mode==="review"?"В этом уроке пока нет слов, которым пора повторение.":"В этом уроке пока нет слов для упражнения."},400);
     const rankedItems=rankAdaptiveItems(rows.results||[]);const dueVocabularyRows=(mode==="review"?rankedItems.filter(w=>Number(w.is_due)===1):rankedItems).slice(0,17);
     const distractorRows=(await env.DB.prepare("SELECT word,translation,part_of_speech,level FROM vocabulary WHERE id NOT IN (SELECT vocabulary_id FROM lesson_words WHERE lesson_id=?) ORDER BY RANDOM() LIMIT 120").bind(lid).all()).results||[];
