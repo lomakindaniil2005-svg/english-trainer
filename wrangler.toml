@@ -1,6 +1,6 @@
 name = "english-trainer"
 main = "worker/index.js"
-compatibility_date = "2025-01-01"
+compatibility_date = "2026-12-18"
 
 [[d1_databases]]
 binding = "DB"
@@ -8,9 +8,10 @@ database_name = "english-trainer"
 database_id = "867d2918-3309-4cae-b7af-afc07acb088a"
 
 [vars]
-APP_NAME = "English Trainer"
-DEFAULT_TIMEZONE = "Europe/Amsterdam"
-
+APP_NAME = "Lera English"
+DEFAULT_TIMEZONE = "Europe/Moscow"
+AZURE_SPEECH_REGION = "westeurope"
+PUBLIC_APP_URL = "https://english-trainer.lomakindaniil2005.workers.dev"
 
 [ai]
 binding = "AI"
