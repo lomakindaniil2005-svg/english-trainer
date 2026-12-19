@@ -199,7 +199,7 @@ async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
     ? { inline_keyboard: options.slice(0, 8).map((option, index) => [{ text: String(option).slice(0, 55), callback_data: "le:" + sessionId + ":" + (item.position + 1) + ":" + index }]) }
     : { force_reply: true, selective: true, input_field_placeholder: "Напиши ответ на вопрос" };
   const telegramPrompt = item.exercise_type === "listen"
-    ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\\s*/i, "Напиши английское слово по переводу: ")
+    ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\s*/i, "Напиши английское слово по переводу: ")
     : item.prompt;
   await sendMessage(env, chatId, header + escapeTelegramHtml(telegramPrompt) + (Array.isArray(options) && options.length ? "" : "\n\n✍️ Ответь именно на это сообщение."), markup);
   return true;
