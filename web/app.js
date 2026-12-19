@@ -287,7 +287,7 @@ async function startPathLesson(id,headers,mode="core"){
 function renderPathQuestion(){
   const s=activePathSession,body=$("path-practice-body");if(!s)return;
   if(s.index>=s.questions.length){finishPathPass();return;}
-  const q=s.questions[s.index];q.startedAt=Date.now();let html="<p class='practice-prompt'>"+escapeHtml(q.prompt)+"</p>";
+  const q=s.questions[s.index];q.startedAt=Date.now();let html="<p class='practice-prompt'>"+escapeHtml(q.prompt)+"</p>"+(q.type==="cloze"&&q.hint?"<p class='muted exercise-hint'>💡 "+escapeHtml(q.hint)+"</p>":"");
   const grammarHtml=(s.index===0||q.type==="grammar")&&s.grammar?.length?"<details class='grammar-lesson' open><summary>📘 Правило этого урока</summary>"+s.grammar.map(g=>{let examples=[];try{examples=JSON.parse(g.examples_json||"[]");}catch{}return "<article><b>"+escapeHtml(g.title)+"</b><p>"+escapeHtml(g.explanation||"")+"</p>"+(g.teaching_note?"<small>"+escapeHtml(g.teaching_note)+"</small>":"")+examples.map(ex=>"<p><b>"+escapeHtml(ex.en||"")+"</b><br><small>"+escapeHtml(ex.ru||"")+"</small></p>").join("")+"</article>";}).join("")+"</details>":"";
   if(q.type==="listen")html+="<button class='answer-button' id='path-speak'>🔊 Прослушать</button>";
   if(q.options?.length)html+="<div class='answer-options'>"+q.options.map(o=>"<button data-option='"+escapeHtml(o)+"'>"+escapeHtml(o)+"</button>").join("")+"</div>";
