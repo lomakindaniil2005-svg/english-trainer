@@ -614,7 +614,7 @@ async function api(request, env) {
     const questions=[];
     for(const level of COURSE_LEVELS){
       const vocabularyRows=await env.DB.prepare(
-        "SELECT id,word,translation FROM vocabulary WHERE level=? AND COALESCE(source,'') NOT LIKE 'Повторение%' ORDER BY RANDOM() LIMIT 3"
+        "SELECT id,word,translation FROM vocabulary WHERE CASE WHEN level IN ('Intermediate','B1-B2') THEN 'B1' ELSE level END=? AND COALESCE(source,'') NOT LIKE 'Повторение%' ORDER BY RANDOM() LIMIT 3"
       ).bind(level).all();
       for(const word of vocabularyRows.results||[]){
         const distractors=await env.DB.prepare(
@@ -630,7 +630,7 @@ async function api(request, env) {
         questions.push({position:questions.length+1,level,kind:"vocabulary",prompt:"Выбери перевод слова: "+word.word,options,expected:word.translation,vocabulary_id:word.id});
       }
       const grammarRows=await env.DB.prepare(
-        "SELECT gq.id,gq.prompt,gq.options_json,gq.correct_answer FROM lesson_grammar_questions gq JOIN grammar_topics gt ON gt.id=gq.grammar_topic_id WHERE gt.level=? ORDER BY RANDOM() LIMIT 2"
+        "SELECT gq.id,gq.prompt,gq.options_json,gq.correct_answer FROM lesson_grammar_questions gq JOIN grammar_topics gt ON gt.id=gq.grammar_topic_id WHERE CASE WHEN gt.level IN ('Intermediate','B1-B2') THEN 'B1' ELSE gt.level END=? ORDER BY RANDOM() LIMIT 2"
       ).bind(level).all();
       const grammarDistractors=(grammarRows.results||[]).map(row=>row.correct_answer);
       for(const grammar of grammarRows.results||[]){
