@@ -769,7 +769,7 @@ async function api(request, env) {
     const sid=crypto.randomUUID(),types=mode==="legendary"?["translate","cloze","listen"]:["recognize","word_bank","translate","cloze","listen"];
     await env.DB.prepare("INSERT INTO lesson_sessions(id,user_id,lesson_id,step_type,total_questions) VALUES(?,?,?,?,?)").bind(sid,user.id,lid,mode,qs.length).run();
     await env.DB.batch(qs.map((q,i)=>env.DB.prepare("INSERT INTO lesson_session_items(session_id,vocabulary_id,exercise_type,prompt,expected_answer,options_json,position,grammar_question_id) VALUES(?,?,?,?,?,?,?,?)").bind(sid,q.vocabulary_id||q.id,q.type,q.prompt,q.answer,q.options?JSON.stringify(q.options):null,i,q.grammar_question_id||null)));
-    return json({session_id:sid,lesson,theory,grammar:grammar.results||[],questions:qs.map((q,i)=>({position:i+1,type:q.type,prompt:q.prompt,options:q.options,example:q.example,hint:q.hint||null,speak:q.type==="listen"?q.answer:undefined}))});
+    return json({session_id:sid,lesson,theory,grammar:grammar.results||[],questions:qs.map((q,i)=>({position:i+1,type:q.type,prompt:q.prompt,options:q.options,example:q.example,speak:q.type==="listen"?q.answer:undefined}))});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/answer"){
     const b=await request.json(),sid=String(b.session_id||""),pos=Number(b.position),answer=String(b.answer||"").trim(),responseMs=Number.isFinite(Number(b.response_ms))?Math.max(0,Math.min(180000,Number(b.response_ms))):null,hintUsed=b.hint_used===true,s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();

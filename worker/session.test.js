@@ -145,3 +145,12 @@ test("correct lesson answer feedback includes the answer and teaching example", 
   assert.equal(response.translation,"буква");
   assert.equal(response.example,"A letter can represent one or more sounds.");
 });
+
+
+test("cloze exercises never include answer-revealing hint fields", () => {
+  const plan = buildVocabularyPracticePlan(sampleWords, [], "test");
+  const cloze = plan.filter(item => item.type === "cloze");
+  assert.ok(cloze.length > 0);
+  assert.ok(cloze.every(item => !("hint" in item)));
+  assert.ok(cloze.every(item => !("translation" in item)));
+});
