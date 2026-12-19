@@ -4,7 +4,34 @@ tg?.expand();
 const initData = tg?.initData || "";
 const isDemo = new URLSearchParams(window.location.search).get("demo") === "1";
 const headers = { "content-type": "application/json", authorization: initData ? `tma ${initData}` : "" };
+
+function syncTelegramTheme() {
+  const dark = tg?.colorScheme === "dark";
+  document.body.classList.toggle("telegram-dark", dark);
+  const params = tg?.themeParams || {};
+  const root = document.documentElement;
+  if (params.bg_color) root.style.setProperty("--telegram-bg", params.bg_color);
+  if (params.text_color) root.style.setProperty("--telegram-text", params.text_color);
+  if (params.hint_color) root.style.setProperty("--telegram-hint", params.hint_color);
+  if (params.secondary_bg_color) root.style.setProperty("--telegram-card", params.secondary_bg_color);
+  if (params.button_color) root.style.setProperty("--telegram-accent", params.button_color);
+}
+syncTelegramTheme();
+tg?.onEvent?.("themeChanged", syncTelegramTheme);
+tg?.onEvent?.("viewportChanged", () => {
+  document.documentElement.style.setProperty("--telegram-viewport-height", (tg.viewportHeight || window.innerHeight) + "px");
+});
+document.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (button && !button.disabled) tg?.HapticFeedback?.impactOccurred?.("light");
+});
 const $ = id => document.getElementById(id);
+function updateProgress(done, target) {
+  const percent = Math.min(100, Math.round(Number(done || 0) / Math.max(1, Number(target || 0)) * 100));
+  $("percent").textContent = percent + "%";
+  $("progress-ring")?.style.setProperty("--progress", percent + "%");
+  $("progress-ring")?.setAttribute("aria-label", "Выполнено " + done + " из " + target + " слов");
+}
 let selectedGoal = 10;
 const setGoal = value => {
   selectedGoal = value;
@@ -17,7 +44,7 @@ async function load() {
   if (isDemo) { loadDemo(); return; }
   if (!initData) { $("status").textContent = "Открой приложение через Telegram-бота."; return; }
   const response = await fetch("/api/bootstrap", { headers });
-  if (!response.ok) { $("status").textContent = "Не удалось загрузить профиль."; return; }
+  if (!response.ok) { showConnectionError("Не удалось загрузить профиль. Проверь соединение и попробуй ещё раз."); return; }
   const data = await response.json();
   $("welcome-name").textContent = "Привет, " + (data.user.display_name || "друг") + "!";
   if ($("course-level")) $("course-level").textContent = String(data.user.current_level || "PRE-A1").toUpperCase();
@@ -27,7 +54,7 @@ async function load() {
   $("due").textContent = data.stats.due;
   $("streak").textContent = data.stats.streak || 0;
   const dailyDone=data.daily?.completed||0, dailyTarget=data.daily?.target||data.user.daily_word_goal;
-  $("percent").textContent=Math.min(100,Math.round(dailyDone/Math.max(1,dailyTarget)*100))+"%";
+  updateProgress(dailyDone,dailyTarget);
   $("status").textContent="Сегодня "+dailyDone+" из "+dailyTarget+" слов. Продолжай в своём темпе.";
   setGoal(data.user.daily_word_goal);
   $("reminder-time").value=data.user.reminder_time||"09:00";
@@ -71,6 +98,8 @@ const demoQuestions = [
  {type:"ОБЩЕНИЕ",prompt:"Как вежливо попросить повторить?",answers:["Could you repeat that, please?","Repeat now!","What you say?"],correct:0,why:"Could you…? — вежливая форма просьбы."}
 ];
 let demoPosition=0,demoCorrect=0,demoXp=0;
+let activeDemoLesson=false;
+let pathPracticeCompleted=false;
 function loadDemo(){
   $("demo-banner").hidden=false;
   $("welcome-name").textContent="Привет, будущий полиглот!";
@@ -80,7 +109,7 @@ function loadDemo(){
   $("xp").textContent="0";
   $("due").textContent="3";
   $("streak").textContent="1";
-  $("percent").textContent="0%";
+  updateProgress(0,5);
   $("status").textContent="Ознакомительный маршрут: попробуй короткий урок.";
   $("hearts").textContent="❤️ ∞";
   $("review-refresh").innerHTML="<p class='muted'>Здесь будут собираться слова, которые пора повторить. В демо доступны 3 примера.</p><button class='answer-button' id='demo-review'>Повторить 3 слова</button>";
@@ -104,7 +133,7 @@ function loadDemo(){
   $("voice-record").textContent="Доступно в полном режиме";
 }
 function startDemoLesson(review=false){
-  demoPosition=0;demoCorrect=0;
+  demoPosition=0;demoCorrect=0;activeDemoLesson=true;pathPracticeCompleted=true;
   $("path-practice").hidden=false;
   $("path-practice-title").textContent=review?"Повторение · демо":"Первый урок · PRE-A1";
   $("practice-count").textContent="5 заданий";
@@ -126,7 +155,7 @@ function renderDemoQuestion(){
 }
 function finishDemoLesson(){
   $("xp").textContent=String(demoXp);
-  $("percent").textContent="100%";
+  updateProgress(5,5);
   $("status").textContent="Ознакомительный урок завершён!";
   $("path-practice-title").textContent="Урок завершён";
   $("practice-count").textContent="🏆 +"+demoXp+" XP";
@@ -248,9 +277,12 @@ async function completePlacement(){
 }
 let activePathSession=null;
 async function startPathLesson(id,headers,mode="core"){
+  activePathSession=null;
+  pathPracticeCompleted=false;
+  showAppPage("path-section");
   const box=$("path-practice"),body=$("path-practice-body");box.hidden=false;body.textContent="Создаём урок…";box.scrollIntoView({behavior:"smooth"});
   const r=await fetch("/api/session/start",{method:"POST",headers,body:JSON.stringify({lesson_id:id,mode})});const d=await r.json();if(!r.ok){body.textContent=d.error||"Не удалось начать урок.";return;}
-  $("path-practice-title").textContent=d.lesson.title;activePathSession={id:d.session_id,questions:d.questions,grammar:d.grammar||[],index:0,wrong:[],retry:false,headers};renderPathQuestion();
+  $("path-practice-title").textContent=d.lesson.title;activePathSession={id:d.session_id,questions:d.questions,grammar:d.grammar||[],index:0,wrong:[],retry:false,headers};showAppPage("path-section");$("path-practice").scrollIntoView({behavior:"smooth",block:"start"});renderPathQuestion();
 }
 function renderPathQuestion(){
   const s=activePathSession,body=$("path-practice-body");if(!s)return;
@@ -291,7 +323,7 @@ async function finishPathPass(){
   const r=await fetch("/api/session/complete",{method:"POST",headers:s.headers,body:JSON.stringify({session_id:s.id})});const d=await r.json();
   if(!r.ok){body.textContent=d.error||"Не удалось завершить урок.";return;}
   if(d.retry>0){s.questions=s.questions.filter(q=>s.wrong.includes(q.position));s.wrong=[];s.index=0;s.retry=true;body.innerHTML="<p class='feedback'>Возвращаем задания с ошибками. Попробуй ещё раз.</p>";renderPathQuestion();return;}
-  body.innerHTML="<div class='feedback'>"+(d.passed?"🏆 Блок пройден!":"Урок завершён.")+"<br>Результат: "+d.score+"/"+d.total+"<br>Опыт: +"+d.xp+" XP</div><button class='answer-button' onclick='location.reload()'>Вернуться к тропе</button>";activePathSession=null;
+  body.innerHTML="<div class='feedback'>"+(d.passed?"🏆 Блок пройден!":"Урок завершён.")+"<br>Результат: "+d.score+"/"+d.total+"<br>Опыт: +"+d.xp+" XP</div><button class='answer-button' id='return-course'>Вернуться к курсу</button>";activePathSession=null;pathPracticeCompleted=true;$("return-course").onclick=()=>{showAppPage("path-section");$("path-section").scrollIntoView({behavior:"smooth"});};
 }
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, char => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[char])); }
 $("save").addEventListener("click", async () => {
@@ -366,14 +398,15 @@ $("voice-record")?.addEventListener("click",recordVoiceTarget);
 
 // Переключение между самостоятельными экранами приложения.
 const appPages = {
-  home: ["home", "stats", "placement-section", "placement"],
-  "path-section": ["path-section", "path-practice"],
+  home: ["home", "stats", "quick-actions", "placement-section", "placement"],
+  "path-section": ["path-section"],
   "review-section": ["review-section"],
   voice: ["dialogue-section", "voice"],
   profile: ["stats", "profile", "leaderboard-section"]
 };
 function showAppPage(page) {
   const visible = new Set(appPages[page] || appPages.home);
+  if (page === "path-section" && (activePathSession || activeDemoLesson || pathPracticeCompleted)) visible.add("path-practice");
   document.querySelectorAll("main.app > section, main.app > .stats").forEach(section => {
     section.hidden = !visible.has(section.id);
   });
@@ -385,6 +418,11 @@ function showAppPage(page) {
   });
   window.scrollTo({ top: 0, behavior: "auto" });
 }
+document.querySelectorAll("[data-open-page]").forEach(button => button.addEventListener("click", () => {
+  showAppPage(button.dataset.openPage);
+  const target = button.dataset.openPage === "voice" ? $("dialogue-section") : $(button.dataset.openPage);
+  target?.scrollIntoView({ behavior: "smooth", block: "start" });
+}));
 document.querySelectorAll(".bottom-nav a").forEach(link => link.addEventListener("click", event => {
   event.preventDefault();
   showAppPage(link.getAttribute("href").slice(1));
@@ -395,5 +433,20 @@ if (leaderboardLink) leaderboardLink.addEventListener("click", event => {
   showAppPage("profile");
   $("leaderboard-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
 });
+function showConnectionError(message) {
+  const status = $("status");
+  status.textContent = message;
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "answer-button retry-load";
+  retry.textContent = "Повторить загрузку";
+  retry.addEventListener("click", async () => {
+    retry.disabled = true;
+    retry.textContent = "Загружаем…";
+    try { await load(); }
+    catch { retry.disabled = false; retry.textContent = "Повторить загрузку"; }
+  });
+  status.append(" ", retry);
+}
 showAppPage("home");
-load().catch(() => { $("status").textContent = "Ошибка соединения с сервером."; });
+load().catch(() => showConnectionError("Сервер временно не отвечает. Проверь интернет и повтори загрузку."));

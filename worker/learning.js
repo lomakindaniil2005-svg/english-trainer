@@ -111,6 +111,8 @@ export async function recordLearningAttempt(db, {
     hintUsed
   });
   const { nextHalfLife, intervalHours, estimatedRecall, latency, recallBefore } = update;
+  const priorHalfLife = clamp(Number(prior?.half_life_hours || 24), MIN_HALF_LIFE_HOURS, MAX_HALF_LIFE_HOURS);
+  const halfLifeFactor = nextHalfLife / priorHalfLife;
 
   const wordMatch = /^word:(\d+)$/.exec(skillKey);
   if (wordMatch) {
@@ -125,7 +127,7 @@ export async function recordLearningAttempt(db, {
        next_review_at,last_response_ms,last_hint_used,estimated_recall,updated_at)
     VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP,datetime('now','+'||?||' hours'),?,?,?,CURRENT_TIMESTAMP)
     ON CONFLICT(user_id,skill_key) DO UPDATE SET
-      half_life_hours=excluded.half_life_hours,
+      half_life_hours=MAX(0.25,MIN(4320,user_skill_memory.half_life_hours*?)),
       attempts=user_skill_memory.attempts+1,
       correct=user_skill_memory.correct+excluded.correct,
       wrong=user_skill_memory.wrong+excluded.wrong,
@@ -137,7 +139,7 @@ export async function recordLearningAttempt(db, {
       updated_at=CURRENT_TIMESTAMP
   `).bind(
     userId, skillKey, nextHalfLife, 1, isCorrect ? 1 : 0, isCorrect ? 0 : 1,
-    intervalHours, latency, hintUsed ? 1 : 0, estimatedRecall
+    intervalHours, latency, hintUsed ? 1 : 0, estimatedRecall, halfLifeFactor
   ).run();
 
   return {
@@ -147,6 +149,61 @@ export async function recordLearningAttempt(db, {
     interval_hours: Number(intervalHours.toFixed(2)),
     next_review_at: new Date(nowMs + intervalHours * 3600000).toISOString()
   };
+}
+
+
+/**
+ * Build learning-memory writes for inclusion in the same D1 batch as the
+ * answer claim. Reads are intentionally performed before the batch; every
+ * resulting write is guarded by the unique item submission token.
+ */
+export async function prepareLearningAttemptStatements(db, {
+  userId, skillKey, isCorrect, responseMs = null, hintUsed = false,
+  claimItemId, claimToken
+}) {
+  if (!userId || !skillKey || !claimItemId || !claimToken) return [];
+  const prior = await db.prepare(
+    "SELECT * FROM user_skill_memory WHERE user_id=? AND skill_key=?"
+  ).bind(userId, skillKey).first();
+  const nowMs = Date.now();
+  const update = calculateMemoryUpdate({ prior, nowMs, isCorrect, responseMs, hintUsed });
+  const { nextHalfLife, intervalHours, estimatedRecall, latency } = update;
+  // Preserve concurrent interval adjustments: spacing is estimated from the
+  // pre-batch read, but the factor is applied to the value present at commit.
+  const priorHalfLife = clamp(Number(prior?.half_life_hours || 24), MIN_HALF_LIFE_HOURS, MAX_HALF_LIFE_HOURS);
+  const halfLifeFactor = nextHalfLife / priorHalfLife;
+  const guard = "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+  const statements = [];
+  const wordMatch = /^word:(\d+)$/.exec(skillKey);
+  if (wordMatch) {
+    statements.push(db.prepare(
+      `UPDATE user_word_progress
+       SET next_review_at=datetime('now','+'||?||' hours')
+       WHERE user_id=? AND vocabulary_id=? AND ${guard}`
+    ).bind(intervalHours, userId, Number(wordMatch[1]), claimItemId, claimToken));
+  }
+  statements.push(db.prepare(`
+    INSERT INTO user_skill_memory
+      (user_id,skill_key,half_life_hours,attempts,correct,wrong,last_practiced_at,
+       next_review_at,last_response_ms,last_hint_used,estimated_recall,updated_at)
+    SELECT ?,?,?,1,?,?,CURRENT_TIMESTAMP,datetime('now','+'||?||' hours'),?,?,?,CURRENT_TIMESTAMP
+    WHERE ${guard}
+    ON CONFLICT(user_id,skill_key) DO UPDATE SET
+      half_life_hours=MAX(0.25,MIN(4320,user_skill_memory.half_life_hours*?)),
+      attempts=user_skill_memory.attempts+1,
+      correct=user_skill_memory.correct+excluded.correct,
+      wrong=user_skill_memory.wrong+excluded.wrong,
+      last_practiced_at=CURRENT_TIMESTAMP,
+      next_review_at=excluded.next_review_at,
+      last_response_ms=excluded.last_response_ms,
+      last_hint_used=excluded.last_hint_used,
+      estimated_recall=excluded.estimated_recall,
+      updated_at=CURRENT_TIMESTAMP
+  `).bind(
+    userId, skillKey, nextHalfLife, isCorrect ? 1 : 0, isCorrect ? 0 : 1,
+    intervalHours, latency, hintUsed ? 1 : 0, estimatedRecall, claimItemId, claimToken, halfLifeFactor
+  ));
+  return statements;
 }
 
 // Interpretable Rasch-style IRT-lite baseline. Item difficulty is shared;
@@ -174,6 +231,46 @@ export function rankAdaptiveItems(items, targetProbability = 0.78) {
     const rightProbability = logistic(rightTheta - Number(right.difficulty || 0));
     return Math.abs(leftProbability - targetProbability) - Math.abs(rightProbability - targetProbability);
   });
+}
+
+
+export async function prepareIrtLiteStatements(db, {
+  userId, skillKey, isCorrect, claimItemId, claimToken
+}) {
+  if (!userId || !skillKey || !claimItemId || !claimToken) return [];
+  const [learner, item] = await Promise.all([
+    db.prepare("SELECT strength FROM user_skill_state WHERE user_id=? AND skill_key=?").bind(userId, skillKey).first(),
+    db.prepare("SELECT difficulty FROM skill_difficulty WHERE skill_key=?").bind(skillKey).first()
+  ]);
+  const theta = logit(Number(learner?.strength ?? 0.5));
+  const difficulty = clampIrt(Number(item?.difficulty ?? 0));
+  const probability = logistic(theta - difficulty);
+  const observed = isCorrect ? 1 : 0;
+  const nextTheta = clampIrt(theta + 0.15 * (observed - probability));
+  const difficultyDelta = 0.05 * (probability - observed);
+  const nextStrength = logistic(nextTheta);
+  const strengthDelta = nextStrength - Number(learner?.strength ?? 0.5);
+  const guard = "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+  return [
+    db.prepare(`
+      INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at)
+      SELECT ?,?,?,1,?,CURRENT_TIMESTAMP WHERE ${guard}
+      ON CONFLICT(user_id,skill_key) DO UPDATE SET
+        strength=MAX(0.05,MIN(0.99,user_skill_state.strength+?)),
+        attempts=user_skill_state.attempts+1,
+        correct=user_skill_state.correct+excluded.correct,
+        updated_at=CURRENT_TIMESTAMP
+    `).bind(userId, skillKey, nextStrength, observed, claimItemId, claimToken, strengthDelta),
+    db.prepare(`
+      INSERT INTO skill_difficulty(skill_key,difficulty,attempts,correct,updated_at)
+      SELECT ?,?,1,?,CURRENT_TIMESTAMP WHERE ${guard}
+      ON CONFLICT(skill_key) DO UPDATE SET
+        difficulty=MAX(-3,MIN(3,skill_difficulty.difficulty+?)),
+        attempts=skill_difficulty.attempts+1,
+        correct=skill_difficulty.correct+excluded.correct,
+        updated_at=CURRENT_TIMESTAMP
+    `).bind(skillKey, difficulty, observed, claimItemId, claimToken, difficultyDelta)
+  ];
 }
 
 export async function updateIrtLite(db, { userId, skillKey, isCorrect }) {

@@ -1,11 +1,21 @@
-# XP awards integration test
+# Cloudflare D1 integration tests
 
-The integration tests issue real concurrent HTTP requests to a disposable Cloudflare D1 database. They are intentionally skipped in CI unless all three environment variables are present:
+The opt-in integration tests send concurrent D1 API batch requests to a disposable database. They test the XP award ledger and mirror, plus atomic lesson-answer claims and their progress, event, HLR-memory, and IRT-lite side effects. They do **not** call a deployed Worker endpoint.
+
+They are skipped unless all three environment variables are present:
 
 - `CLOUDFLARE_API_TOKEN`
 - `CLOUDFLARE_ACCOUNT_ID`
 - `D1_DATABASE_ID`
 
-Prepare the disposable database with the application's `users`, `user_activity`, `lesson_sessions`, and `user_word_progress` tables, then apply `worker/migrations/20261218_xp_awards.sql`. The test creates unique test users and sessions and runs two parallel requests for the same lesson and two parallel requests for the same word. It verifies one ledger row and one compatibility `user_activity` row per award key.
+Prepare a disposable D1 database with the application's `users`, `vocabulary`, `lessons`, `user_word_progress`, `lesson_sessions`, and `lesson_session_items` tables. Apply the relevant migrations before running:
 
-Never point `D1_DATABASE_ID` at production. The project test database used during development is named `english-trainer-xp-awards-test-20261218`.
+- `worker/migrations/20261218_xp_awards.sql`
+- `worker/migrations/20261218_learning_memory_engine.sql`
+- `worker/migrations/20261218_irt_lite.sql`
+- `migrations/20261219_session_answer_atomicity.sql`
+- `migrations/20261219_irt_learner_state.sql`
+
+Run with `npm test`; the integration file is explicitly included after the normal unit suite. Without credentials, its tests are reported as skipped.
+
+Never point `D1_DATABASE_ID` at production. A temporary isolated database named `english-trainer-atomicity-test-20261219` was created for manual D1 batch/rollback checks on 2026-12-19 and deleted after verification. Those manual checks used representative SQL statements; they did not invoke the deployed Worker endpoint and are not the opt-in integration test suite.
