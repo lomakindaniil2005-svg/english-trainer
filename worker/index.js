@@ -201,7 +201,8 @@ async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
   const telegramPrompt = item.exercise_type === "listen"
     ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\s*/i, "Напиши английское слово по переводу: ")
     : item.prompt;
-  const clozeHint = item.exercise_type === "cloze" && item.vocabulary_translation ? "\n\n💡 Подсказка: " + escapeTelegramHtml(item.vocabulary_translation) : "";\n  await sendMessage(env, chatId, header + escapeTelegramHtml(telegramPrompt) + clozeHint + (Array.isArray(options) && options.length ? "" : "\n\n✍️ Ответь именно на это сообщение."), markup);
+  const clozeHint = item.exercise_type === "cloze" && item.vocabulary_translation ? "\n\n💡 Подсказка: " + escapeTelegramHtml(item.vocabulary_translation) : "";
+  await sendMessage(env, chatId, header + escapeTelegramHtml(telegramPrompt) + clozeHint + (Array.isArray(options) && options.length ? "" : "\n\n✍️ Ответь именно на это сообщение."), markup);
   return true;
 }
 
