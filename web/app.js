@@ -17,7 +17,7 @@ async function load() {
   if (isDemo) { loadDemo(); return; }
   if (!initData) { $("status").textContent = "Открой приложение через Telegram-бота."; return; }
   const response = await fetch("/api/bootstrap", { headers });
-  if (!response.ok) { $("status").textContent = "Не удалось загрузить профиль."; return; }
+  if (!response.ok) { showConnectionError("Не удалось загрузить профиль. Проверь соединение и попробуй ещё раз."); return; }
   const data = await response.json();
   $("welcome-name").textContent = "Привет, " + (data.user.display_name || "друг") + "!";
   if ($("course-level")) $("course-level").textContent = String(data.user.current_level || "PRE-A1").toUpperCase();
@@ -71,6 +71,8 @@ const demoQuestions = [
  {type:"ОБЩЕНИЕ",prompt:"Как вежливо попросить повторить?",answers:["Could you repeat that, please?","Repeat now!","What you say?"],correct:0,why:"Could you…? — вежливая форма просьбы."}
 ];
 let demoPosition=0,demoCorrect=0,demoXp=0;
+let activeDemoLesson=false;
+let pathPracticeCompleted=false;
 function loadDemo(){
   $("demo-banner").hidden=false;
   $("welcome-name").textContent="Привет, будущий полиглот!";
@@ -104,7 +106,7 @@ function loadDemo(){
   $("voice-record").textContent="Доступно в полном режиме";
 }
 function startDemoLesson(review=false){
-  demoPosition=0;demoCorrect=0;
+  demoPosition=0;demoCorrect=0;activeDemoLesson=true;pathPracticeCompleted=true;
   $("path-practice").hidden=false;
   $("path-practice-title").textContent=review?"Повторение · демо":"Первый урок · PRE-A1";
   $("practice-count").textContent="5 заданий";
@@ -248,9 +250,11 @@ async function completePlacement(){
 }
 let activePathSession=null;
 async function startPathLesson(id,headers,mode="core"){
+  pathPracticeCompleted=false;
+  showAppPage("path-section");
   const box=$("path-practice"),body=$("path-practice-body");box.hidden=false;body.textContent="Создаём урок…";box.scrollIntoView({behavior:"smooth"});
   const r=await fetch("/api/session/start",{method:"POST",headers,body:JSON.stringify({lesson_id:id,mode})});const d=await r.json();if(!r.ok){body.textContent=d.error||"Не удалось начать урок.";return;}
-  $("path-practice-title").textContent=d.lesson.title;activePathSession={id:d.session_id,questions:d.questions,grammar:d.grammar||[],index:0,wrong:[],retry:false,headers};renderPathQuestion();
+  $("path-practice-title").textContent=d.lesson.title;activePathSession={id:d.session_id,questions:d.questions,grammar:d.grammar||[],index:0,wrong:[],retry:false,headers};showAppPage("path-section");$("path-practice").scrollIntoView({behavior:"smooth",block:"start"});renderPathQuestion();
 }
 function renderPathQuestion(){
   const s=activePathSession,body=$("path-practice-body");if(!s)return;
@@ -367,13 +371,14 @@ $("voice-record")?.addEventListener("click",recordVoiceTarget);
 // Переключение между самостоятельными экранами приложения.
 const appPages = {
   home: ["home", "stats", "placement-section", "placement"],
-  "path-section": ["path-section", "path-practice"],
+  "path-section": ["path-section"],
   "review-section": ["review-section"],
   voice: ["dialogue-section", "voice"],
   profile: ["stats", "profile", "leaderboard-section"]
 };
 function showAppPage(page) {
   const visible = new Set(appPages[page] || appPages.home);
+  if (page === "path-section" && (activePathSession || activeDemoLesson || pathPracticeCompleted)) visible.add("path-practice");
   document.querySelectorAll("main.app > section, main.app > .stats").forEach(section => {
     section.hidden = !visible.has(section.id);
   });
@@ -395,5 +400,20 @@ if (leaderboardLink) leaderboardLink.addEventListener("click", event => {
   showAppPage("profile");
   $("leaderboard-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
 });
+function showConnectionError(message) {
+  const status = $("status");
+  status.textContent = message;
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "answer-button retry-load";
+  retry.textContent = "Повторить загрузку";
+  retry.addEventListener("click", async () => {
+    retry.disabled = true;
+    retry.textContent = "Загружаем…";
+    try { await load(); }
+    catch { retry.disabled = false; retry.textContent = "Повторить загрузку"; }
+  });
+  status.append(" ", retry);
+}
 showAppPage("home");
-load().catch(() => { $("status").textContent = "Ошибка соединения с сервером."; });
+load().catch(() => showConnectionError("Сервер временно не отвечает. Проверь интернет и повтори загрузку."));
