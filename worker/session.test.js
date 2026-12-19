@@ -104,8 +104,18 @@ test("listening mode contains only listening exercises", () => {
   assert.ok(plan.every(item => item.type === "listen"));
 });
 
-test("test mode asks for active recall without giving translations as hints", () => {
+test("test mode checks active recall and context without revealing answers", () => {
   const plan = buildVocabularyPracticePlan(sampleWords, [], "test");
-  assert.ok(plan.every(item => item.type === "word_bank"));
+  assert.deepEqual(plan.map(item => item.type), ["word_bank", "word_bank", "word_bank", "cloze", "cloze"]);
   assert.ok(plan.every(item => !("hint" in item)));
+});
+
+test("core lesson includes due review after fresh target words", () => {
+  const words = [
+    {...sampleWords[0], progress_status:"new", is_due:0},
+    {...sampleWords[1], progress_status:"new", is_due:0},
+    {...sampleWords[2], progress_status:"learning", is_due:1, correct_streak:1}
+  ];
+  const plan = buildVocabularyPracticePlan(words, [], "core");
+  assert.deepEqual(plan.slice(0, 3).map(item => item.vocabulary_id), [1, 2, 3]);
 });
