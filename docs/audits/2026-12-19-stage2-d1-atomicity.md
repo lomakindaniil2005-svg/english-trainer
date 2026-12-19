@@ -2,7 +2,7 @@
 
 ## Scope and evidence
 
-- Repository: `lomakindaniil-svg/english-trainer`
+- Repository: `lomakindaniil2005-svg/english-trainer`
 - Audited ref: `main` at `6ac1376685ba9768471b072b4a97f1e203fcf012`
 - Read-only review of `worker/index.js`, `worker/session.js`, `worker/xp.js`, `worker/learning.js`, `worker/session.test.js`, `worker/learning.test.js`, and `package.json`.
 - No production database, Worker deployment, secrets, or migrations were touched.
