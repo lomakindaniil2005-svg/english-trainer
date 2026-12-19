@@ -262,7 +262,7 @@ async function handleTelegramLessonText(env, message, user, text) {
   const item = await env.DB.prepare("SELECT position,prompt,exercise_type FROM lesson_session_items WHERE session_id=? AND answered=0 ORDER BY position LIMIT 1").bind(session.id).first();
   if (!item) return false;
   const expectedPrompt = item.exercise_type === "listen"
-    ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\\s*/i, "Напиши английское слово по переводу: ")
+    ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\s*/i, "Напиши английское слово по переводу: ")
     : String(item.prompt || "");
   if (!expectedPrompt || !String(reply.text).includes(expectedPrompt)) return false;
   await answerTelegramLesson(env, user, message.chat.id, session.id, item.position + 1, text);
