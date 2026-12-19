@@ -5,6 +5,12 @@ const initData = tg?.initData || "";
 const isDemo = new URLSearchParams(window.location.search).get("demo") === "1";
 const headers = { "content-type": "application/json", authorization: initData ? `tma ${initData}` : "" };
 const $ = id => document.getElementById(id);
+function updateProgress(done, target) {
+  const percent = Math.min(100, Math.round(Number(done || 0) / Math.max(1, Number(target || 0)) * 100));
+  $("percent").textContent = percent + "%";
+  $("progress-ring")?.style.setProperty("--progress", percent + "%");
+  $("progress-ring")?.setAttribute("aria-label", "Выполнено " + done + " из " + target + " слов");
+}
 let selectedGoal = 10;
 const setGoal = value => {
   selectedGoal = value;
@@ -27,7 +33,7 @@ async function load() {
   $("due").textContent = data.stats.due;
   $("streak").textContent = data.stats.streak || 0;
   const dailyDone=data.daily?.completed||0, dailyTarget=data.daily?.target||data.user.daily_word_goal;
-  $("percent").textContent=Math.min(100,Math.round(dailyDone/Math.max(1,dailyTarget)*100))+"%";
+  updateProgress(dailyDone,dailyTarget);
   $("status").textContent="Сегодня "+dailyDone+" из "+dailyTarget+" слов. Продолжай в своём темпе.";
   setGoal(data.user.daily_word_goal);
   $("reminder-time").value=data.user.reminder_time||"09:00";
@@ -82,7 +88,7 @@ function loadDemo(){
   $("xp").textContent="0";
   $("due").textContent="3";
   $("streak").textContent="1";
-  $("percent").textContent="0%";
+  updateProgress(0,5);
   $("status").textContent="Ознакомительный маршрут: попробуй короткий урок.";
   $("hearts").textContent="❤️ ∞";
   $("review-refresh").innerHTML="<p class='muted'>Здесь будут собираться слова, которые пора повторить. В демо доступны 3 примера.</p><button class='answer-button' id='demo-review'>Повторить 3 слова</button>";
@@ -128,7 +134,7 @@ function renderDemoQuestion(){
 }
 function finishDemoLesson(){
   $("xp").textContent=String(demoXp);
-  $("percent").textContent="100%";
+  updateProgress(5,5);
   $("status").textContent="Ознакомительный урок завершён!";
   $("path-practice-title").textContent="Урок завершён";
   $("practice-count").textContent="🏆 +"+demoXp+" XP";
