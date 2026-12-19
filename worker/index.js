@@ -375,14 +375,20 @@ async function handleWebhook(request, env) {
   } else if (/^\/search(?:@\w+)?(?:\s|$)/i.test(text)) {
     await sendMessage(env, message.chat.id, "Поиск по библиотеке убран из ученического интерфейса. Нужные материалы встроены в последовательный курс.");
   } else if (text.startsWith("/study")) {
-    const lesson = await getNextCourseLesson(env.DB, user);
-    if (!lesson) {
-      await sendMessage(env, message.chat.id, "🎉 Ты прошёл доступный курс! Повтори слова или проверь свой уровень.");
+    const active = await env.DB.prepare("SELECT id FROM lesson_sessions WHERE user_id=? AND status='active' ORDER BY rowid DESC LIMIT 1").bind(user.id).first();
+    if (active) {
+      await sendMessage(env, message.chat.id, "↩️ Продолжаем незавершённый урок.");
+      await sendTelegramLessonQuestion(env, message.chat.id, user.id, active.id);
     } else {
-      const session = await callTelegramLearningApi(env, user, "/api/session/start", { lesson_id: lesson.id, mode: "core" });
-      await sendMessage(env, message.chat.id, "🚀 Начинаем интерактивный урок. Отвечай кнопками или сообщением — прогресс сохранится в общем профиле.");
-      const started = await sendTelegramLessonQuestion(env, message.chat.id, user.id, session.session_id);
-      if (!started) await sendMessage(env, message.chat.id, "В этом уроке пока нет доступных вопросов. Попробуй открыть курс в Mini App.");
+      const lesson = await getNextCourseLesson(env.DB, user);
+      if (!lesson) {
+        await sendMessage(env, message.chat.id, "🎉 Ты прошёл доступный курс! Повтори слова или проверь свой уровень.");
+      } else {
+        const session = await callTelegramLearningApi(env, user, "/api/session/start", { lesson_id: lesson.id, mode: "core" });
+        await sendMessage(env, message.chat.id, "🚀 Начинаем интерактивный урок. Отвечай кнопками или сообщением — прогресс сохранится в общем профиле.");
+        const started = await sendTelegramLessonQuestion(env, message.chat.id, user.id, session.session_id);
+        if (!started) await sendMessage(env, message.chat.id, "В этом уроке пока нет доступных вопросов. Попробуй открыть курс в Mini App.");
+      }
     }
   } else if (await handleTelegramLessonText(env, message, user, text)) {
     // The active Telegram lesson consumed this free-text answer.
