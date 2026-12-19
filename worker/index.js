@@ -1,4 +1,4 @@
-import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText } from "./voice.js";
+import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText, sendLessonAudioSample } from "./voice.js";
 import { awardXp } from "./xp.js";
 import { buildClozeExercise, buildChoiceOptions } from "./session.js";
 import { rankAdaptiveItems, prepareLearningAttemptStatements, prepareIrtLiteStatements } from "./learning.js";
@@ -215,6 +215,10 @@ async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
     : item.prompt;
   const clozeHint = item.exercise_type === "cloze" && item.vocabulary_translation ? "\n\n💡 Подсказка: " + escapeTelegramHtml(item.vocabulary_translation) : "";
   await sendMessage(env, chatId, header + escapeTelegramHtml(telegramPrompt) + clozeHint + (Array.isArray(options) && options.length ? "" : "\n\n✍️ Ответь именно на это сообщение."), markup);
+  if (item.exercise_type === "listen") {
+    try { await sendLessonAudioSample(env, chatId, item.expected_answer); }
+    catch (error) { await sendMessage(env, chatId, "⚠️ Не удалось отправить аудиообразец. Попробуй повторить вопрос позже."); }
+  }
   return true;
 }
 
