@@ -731,7 +731,7 @@ async function api(request, env) {
     const skillKey="conversation:"+session.scenario_key;
     await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) VALUES(?,?,?,?)").bind(user.id,"dialogue:"+sid+":"+turn.id+":"+Date.now(),skillKey,ok?1:0).run();
     await updateIrtLite(env.DB,{userId:user.id,skillKey,isCorrect:ok});
-    if(!ok)return json({correct:false,expected:turn.expected_answer,hint:turn.hint,feedback:"Попробуй ещё раз. Обрати внимание на подсказку.",position:session.current_turn,total:session.total_turns});
+    if(!ok)return json({correct:false,hint:turn.hint,feedback:"Ответ пока не засчитан. Используй подсказку как направление и попробуй сформулировать реплику ещё раз.",position:session.current_turn,total:session.total_turns});
     await env.DB.prepare("UPDATE dialogue_sessions SET current_turn=current_turn+1,correct_answers=correct_answers+1 WHERE id=? AND user_id=? AND current_turn=?").bind(sid,user.id,session.current_turn).run();
     const next=await env.DB.prepare("SELECT id,turn_number,speaker,bot_message,task_ru,hint FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,session.current_turn+1).first();
     return json({correct:true,feedback:turn.feedback,position:session.current_turn,total:session.total_turns,done:!next,next_turn:next||null});
