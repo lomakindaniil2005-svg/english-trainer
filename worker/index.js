@@ -578,31 +578,43 @@ async function api(request, env) {
     return json({correct:ok,expected:it.expected_answer,translation,example,hearts:hearts?.hearts??5,feedback:ok?"Верно!":it.grammar_question_id?"Ошибка — вернись к правилу и попробуй снова.":"Ошибка — это слово вернётся в повторение."});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/complete"){
-    const b=await request.json(),sid=String(b.session_id||""),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);if(s.status==="completed")return json({ok:true,already_completed:true,xp:0,xp_awarded:0});if(s.status!=="active")return json({error:"Session is not active"},409);
-    const left=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND answered=0").bind(sid).first();if(left?.n)return json({error:"Answer every question first"},400);
+    const b=await request.json(),sid=String(b.session_id||""),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();
+    if(!s)return json({error:"Session not found"},404);
+    if(s.status==="completed")return json({ok:true,already_completed:true,xp:0,xp_awarded:0});
+    if(s.status!=="active")return json({error:"Session is not active"},409);
+    const left=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND answered=0").bind(sid).first();
+    if(left?.n)return json({error:"Answer every question first"},400);
     const wrong=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND is_correct=0").bind(sid).first();
     if(wrong?.n){
-      await env.DB.prepare("UPDATE lesson_session_items SET answered=0,is_correct=NULL,user_answer=NULL WHERE session_id=? AND is_correct=0").bind(sid).run();
-      await env.DB.prepare("UPDATE lesson_sessions SET correct_answers=0,total_questions=(SELECT COUNT(*) FROM lesson_session_items WHERE session_id=?) WHERE id=?").bind(sid,sid).run();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE lesson_session_items SET answered=0,is_correct=NULL,user_answer=NULL,submission_token=NULL WHERE session_id=? AND is_correct=0 AND EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='active')").bind(sid,sid,user.id),
+        env.DB.prepare("UPDATE lesson_sessions SET correct_answers=0,total_questions=(SELECT COUNT(*) FROM lesson_session_items WHERE session_id=?) WHERE id=? AND user_id=? AND status='active'").bind(sid,sid,user.id)
+      ]);
       return json({ok:false,retry:wrong.n,score:s.correct_answers,total:s.total_questions,message:"Ошибки возвращены в конец урока. Повтори их, чтобы завершить занятие."});
     }
     const final=await env.DB.prepare("SELECT SUM(CASE WHEN is_correct=1 THEN 1 ELSE 0 END) score,COUNT(*) total FROM lesson_session_items WHERE session_id=?").bind(sid).first();
     const score=final?.score||0,total=final?.total||s.total_questions,passed=score>=Math.ceil(total*.75),xp=passed?(s.step_type==="legendary"?40:s.step_type==="review"||s.step_type==="listening"?10:20):5;
     const completedAt=new Date().toISOString();
+    const dailyDate=getUserLocalDate(user,env.DEFAULT_TIMEZONE);
+    const before=[
+      env.DB.prepare("UPDATE lesson_sessions SET status='completed',correct_answers=?,total_questions=?,completed_at=? WHERE id=? AND user_id=? AND status='active'").bind(score,total,completedAt,sid,user.id)
+    ];
+    if(passed&&(s.step_type==="core"||s.step_type==="test")){
+      before.push(env.DB.prepare("INSERT INTO lesson_tests(lesson_id,user_id,score,total_questions,passed) SELECT ?,?,?,?,1 WHERE EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='completed' AND completed_at=?)").bind(s.lesson_id,user.id,score,total,sid,user.id,completedAt));
+    }
+    before.push(
+      env.DB.prepare("INSERT INTO user_streaks(user_id,current_streak,longest_streak,last_activity_date) SELECT ?,1,1,date('now') WHERE EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='completed' AND completed_at=?) ON CONFLICT(user_id) DO UPDATE SET current_streak=CASE WHEN user_streaks.last_activity_date=date('now') THEN user_streaks.current_streak WHEN user_streaks.last_activity_date=date('now','-1 day') THEN user_streaks.current_streak+1 ELSE 1 END,longest_streak=MAX(user_streaks.longest_streak,CASE WHEN user_streaks.last_activity_date=date('now') THEN user_streaks.current_streak WHEN user_streaks.last_activity_date=date('now','-1 day') THEN user_streaks.current_streak+1 ELSE 1 END),last_activity_date=date('now')").bind(user.id,sid,user.id,completedAt),
+      env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) SELECT ?,?,?,0 WHERE EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='completed' AND completed_at=?)").bind(user.id,dailyDate,user.daily_word_goal,sid,user.id,completedAt),
+      env.DB.prepare("INSERT OR IGNORE INTO daily_word_log(user_id,assignment_date,vocabulary_id) SELECT ?,?,vocabulary_id FROM lesson_session_items WHERE session_id=? AND grammar_question_id IS NULL AND EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='completed' AND completed_at=?)").bind(user.id,dailyDate,sid,sid,user.id,completedAt),
+      env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,(SELECT COUNT(*) FROM daily_word_log WHERE user_id=? AND assignment_date=?)) WHERE user_id=? AND assignment_date=? AND EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='completed' AND completed_at=?)").bind(user.id,dailyDate,user.id,dailyDate,sid,user.id,completedAt)
+    );
     const award=await awardXp(env,{
       awardKey:"lesson:"+sid,userId:user.id,activityType:"lesson_completed",xpDelta:xp,
       metadata:{lesson_id:s.lesson_id,score,total},source:"mini_app",createdAt:completedAt,
-      before:[env.DB.prepare("UPDATE lesson_sessions SET status='completed',correct_answers=?,total_questions=?,completed_at=? WHERE id=? AND user_id=? AND status='active'").bind(score,total,completedAt,sid,user.id)],
-      guardSql:"EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='completed' AND completed_at=?)",
+      before,guardSql:"EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='completed' AND completed_at=?)",
       guardBindings:[sid,user.id,completedAt]
     });
     if(!award.awarded)return json({ok:true,already_completed:true,xp:0,xp_awarded:0});
-    if(passed&&(s.step_type==="core"||s.step_type==="test"))await env.DB.prepare("INSERT INTO lesson_tests(lesson_id,user_id,score,total_questions,passed) VALUES(?,?,?,?,?)").bind(s.lesson_id,user.id,score,total,1).run();
-    await env.DB.prepare("INSERT INTO user_streaks(user_id,current_streak,longest_streak,last_activity_date) VALUES(?,1,1,date('now')) ON CONFLICT(user_id) DO UPDATE SET current_streak=CASE WHEN user_streaks.last_activity_date=date('now') THEN user_streaks.current_streak WHEN user_streaks.last_activity_date=date('now','-1 day') THEN user_streaks.current_streak+1 ELSE 1 END,longest_streak=MAX(user_streaks.longest_streak,CASE WHEN user_streaks.last_activity_date=date('now') THEN user_streaks.current_streak WHEN user_streaks.last_activity_date=date('now','-1 day') THEN user_streaks.current_streak+1 ELSE 1 END),last_activity_date=date('now')").bind(user.id).run();
-    const dailyDate = getUserLocalDate(user, env.DEFAULT_TIMEZONE);
-    await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,?,?,0)").bind(user.id,dailyDate,user.daily_word_goal).run();
-    await env.DB.prepare("INSERT OR IGNORE INTO daily_word_log(user_id,assignment_date,vocabulary_id) SELECT ?,?,vocabulary_id FROM lesson_session_items WHERE session_id=? AND grammar_question_id IS NULL").bind(user.id,dailyDate,sid).run();
-    await env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,(SELECT COUNT(*) FROM daily_word_log WHERE user_id=? AND assignment_date=?)) WHERE user_id=? AND assignment_date=?").bind(user.id,dailyDate,user.id,dailyDate).run();
     return json({ok:true,passed,score,total,xp:award.xp_awarded,xp_awarded:award.xp_awarded});
   }
   if (request.method === "POST" && url.pathname === "/api/word-progress") {
