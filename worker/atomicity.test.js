@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import {
+  calculateMemoryUpdate,
   prepareLearningAttemptStatements,
   prepareIrtLiteStatements
 } from "./learning.js";
@@ -150,6 +151,34 @@ test("a failed side effect rolls back the answer claim and every prior write", a
     assert.equal(db.get("SELECT COUNT(*) AS n FROM user_skill_memory").n,0);
     assert.equal(db.get("SELECT COUNT(*) AS n FROM user_exercise_events").n,0);
     assert.equal(db.get("SELECT COUNT(*) AS n FROM user_word_progress").n,0);
+  } finally {
+    db.close();
+  }
+});
+
+test("concurrent prepared memory updates compound instead of overwriting", async () => {
+  const db = makeD1();
+  try {
+    await db.prepare("UPDATE lesson_session_items SET submission_token=? WHERE id=?")
+      .bind("shared-claim",7).run();
+    // Both handlers read the same pre-commit state, as can happen when two
+    // different questions for the same skill are answered concurrently.
+    const [first, second] = await Promise.all([
+      prepareLearningAttemptStatements(db,{
+        userId:"u",skillKey:"word:42",isCorrect:true,responseMs:900,
+        claimItemId:7,claimToken:"shared-claim"
+      }),
+      prepareLearningAttemptStatements(db,{
+        userId:"u",skillKey:"word:42",isCorrect:true,responseMs:900,
+        claimItemId:7,claimToken:"shared-claim"
+      })
+    ]);
+    const update = calculateMemoryUpdate({prior:null,isCorrect:true,responseMs:900});
+    const factor = update.nextHalfLife / 24;
+    await db.batch([...first,...second]);
+    const row = db.get("SELECT half_life_hours,attempts FROM user_skill_memory WHERE user_id='u' AND skill_key='word:42'");
+    assert.equal(row.attempts,2);
+    assert.ok(Math.abs(row.half_life_hours - 24 * factor * factor) < 0.001);
   } finally {
     db.close();
   }
