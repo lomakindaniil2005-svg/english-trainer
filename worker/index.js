@@ -1,4 +1,4 @@
-import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText } from "./voice.js";
+import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText, sendLessonAudioSample } from "./voice.js";
 import { awardXp } from "./xp.js";
 import { buildChoiceOptions, buildVocabularyPracticePlan } from "./session.js";
 import { rankAdaptiveItems, prepareLearningAttemptStatements, prepareIrtLiteStatements } from "./learning.js";
@@ -252,8 +252,17 @@ async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
     ? { inline_keyboard: options.slice(0, 8).map((option, index) => [{ text: String(option).slice(0, 55), callback_data: "le:" + sessionId + ":" + (item.position + 1) + ":" + index }]) }
     : { force_reply: true, selective: true, input_field_placeholder: "Напиши ответ на вопрос" };
   const telegramPrompt = item.exercise_type === "listen"
-    ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\s*/i, "Напиши английское слово по переводу: ")
+    ? String(item.prompt || "")
     : item.prompt;
+  if (item.exercise_type === "listen") {
+    try {
+      await sendLessonAudioSample(env, chatId, item.expected_answer);
+    } catch (error) {
+      console.error("Telegram lesson audio failed", String(error?.message || error));
+      await sendMessage(env, chatId, "⚠️ Не удалось отправить аудио. Вопрос пока не показываю, чтобы не подменять аудирование угадыванием. Напиши /study, чтобы повторить отправку.");
+      return true;
+    }
+  }
   await sendMessage(env, chatId, header + escapeTelegramHtml(telegramPrompt) + (Array.isArray(options) && options.length ? "" : "\n\n✍️ Ответь именно на это сообщение."), markup);
   return true;
 }
