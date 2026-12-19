@@ -188,8 +188,9 @@ async function handleWebhook(request, env) {
   }
   const rawText = (message.text || "").trim();
   const text = keyboardCommands[rawText] || rawText;
+  const appUrl = String(env.PUBLIC_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
+  const appButton = { inline_keyboard: [[{ text: "🚀 Открыть Lera English", web_app: { url: appUrl } }]] };
   if (text.startsWith("/start")) {
-    const appUrl = String(env.PUBLIC_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
     const keyboard = {
       keyboard: [
         [{ text: "🚀 Открыть приложение", web_app: { url: appUrl } }],
@@ -275,6 +276,7 @@ async function handleWebhook(request, env) {
         await sendMessage(env,message.chat.id,"📚 <b>"+escapeTelegramHtml(lesson.title)+"</b>\n\n"+body+"\n\nПовторяй вслух и заверши урок в разделе «Курс».");
       }
     }
+    await sendMessage(env,message.chat.id,"Открой Mini App, чтобы проходить интерактивные задания, грамматику и повторение.",appButton);
   } else if (text.startsWith("/help")) {
     await sendMessage(env, message.chat.id, "<b>Lera English — обучение английскому</b>\n📚 Учиться — слова и уроки на сегодня\n🎙️ Голос — практика произношения\n📊 Прогресс — выученные слова и XP\n🎯 Цель — настройка ежедневной нагрузки\n🏆 Рейтинг — результаты за 7 дней\n\nГрамматика и новые слова изучаются внутри последовательного курса. Открой Mini App, чтобы продолжить урок.");
   } else {
