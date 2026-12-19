@@ -44,6 +44,7 @@ test("parallel lesson completion creates exactly one XP award and rollback mirro
   const session = "test-session-" + suffix;
   await api([
     sql("INSERT INTO users(id,telegram_id) VALUES(?,?)", [user, "tg-" + suffix]),
+    sql("INSERT OR IGNORE INTO lessons(id,level,unit_number,title) VALUES(1,'A1',1,'XP integration test')"),
     sql("INSERT INTO lesson_sessions(id,user_id,lesson_id,status) VALUES(?,?,1,'active')", [session, user])
   ]);
 
@@ -83,6 +84,7 @@ test("parallel Mini App and Telegram word completion share one award key", { ski
   const word = Math.floor(Math.random() * 1_000_000_000) + 1;
   await api([
     sql("INSERT INTO users(id,telegram_id) VALUES(?,?)", [user, "tg-" + suffix]),
+    sql("INSERT OR IGNORE INTO vocabulary(id,word,translation,level) VALUES(?,?,?,'A1')", [word, "integration-" + suffix, "тест"]),
     sql("INSERT INTO user_word_progress(user_id,vocabulary_id,status) VALUES(?,?,'new')", [user, word])
   ]);
 
