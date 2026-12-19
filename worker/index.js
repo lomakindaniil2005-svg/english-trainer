@@ -188,16 +188,16 @@ async function handleWebhook(request, env) {
   }
   const rawText = (message.text || "").trim();
   const text = keyboardCommands[rawText] || rawText;
-  const appButton = { inline_keyboard: [[{ text: "🚀 Открыть Lera English", web_app: { url: String(env.PUBLIC_APP_URL || "https://english-trainer.lomakindaniil2005.workers.dev/") } }]] };
+  const configuredAppUrl = String(env.PUBLIC_APP_URL || "https://english-trainer.lomakindaniil2005.workers.dev/").trim();
+  let appUrl = "https://english-trainer.lomakindaniil2005.workers.dev/";
+  try {
+    const parsedAppUrl = new URL(configuredAppUrl);
+    if (parsedAppUrl.protocol === "https:") appUrl = parsedAppUrl.toString();
+  } catch {
+    console.warn("PUBLIC_APP_URL is invalid; using the canonical Mini App URL");
+  }
+  const appButton = { inline_keyboard: [[{ text: "🚀 Открыть Lera English", web_app: { url: appUrl } }]] };
   if (text.startsWith("/start")) {
-    const configuredAppUrl = String(env.PUBLIC_APP_URL || "https://english-trainer.lomakindaniil2005.workers.dev/").trim();
-    let appUrl = "https://english-trainer.lomakindaniil2005.workers.dev/";
-    try {
-      const parsedAppUrl = new URL(configuredAppUrl);
-      if (parsedAppUrl.protocol === "https:") appUrl = parsedAppUrl.toString();
-    } catch {
-      console.warn("PUBLIC_APP_URL is invalid; using the canonical Mini App URL");
-    }
     const keyboard = {
       keyboard: [
         [{ text: "🚀 Открыть приложение", web_app: { url: appUrl } }],
