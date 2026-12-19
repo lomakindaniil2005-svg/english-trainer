@@ -1,6 +1,6 @@
 import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText } from "./voice.js";
 import { awardXp } from "./xp.js";
-import { buildClozeExercise, buildChoiceOptions, buildVocabularyPracticePlan } from "./session.js";
+import { buildChoiceOptions, buildVocabularyPracticePlan } from "./session.js";
 import { rankAdaptiveItems, prepareLearningAttemptStatements, prepareIrtLiteStatements } from "./learning.js";
 import { COURSE_LEVELS, normalizeCourseLevel, courseLevelIndex } from "./curriculum.js";
 import { STATIC_FILES } from "./static-files.js";
