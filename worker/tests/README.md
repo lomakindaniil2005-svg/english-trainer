@@ -8,11 +8,11 @@ They are skipped unless all three environment variables are present:
 - `CLOUDFLARE_ACCOUNT_ID`
 - `D1_DATABASE_ID`
 
-Prepare a disposable D1 database with the application's `users`, `vocabulary`, `lessons`, `user_word_progress`, `lesson_sessions`, and `lesson_session_items` tables. Apply the relevant migrations before running:
+Prepare a disposable D1 database with the application's `users`, `vocabulary`, `lessons`, `user_word_progress`, `lesson_sessions`, and `lesson_session_items` tables. All D1 migrations are kept in the repository-root `migrations/` directory, which is Wrangler's default D1 migrations directory. Apply the relevant migrations before running:
 
-- `worker/migrations/20261218_xp_awards.sql`
-- `worker/migrations/20261218_learning_memory_engine.sql`
-- `worker/migrations/20261218_irt_lite.sql`
+- `migrations/20261218_xp_awards.sql`
+- `migrations/20261218_learning_memory_engine.sql`
+- `migrations/20261218_irt_lite.sql`
 - `migrations/20261219_session_answer_atomicity.sql`
 - `migrations/20261219_irt_learner_state.sql`
 
