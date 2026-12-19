@@ -137,3 +137,14 @@ export function buildVocabularyPracticePlan(words, distractors = [], mode = "cor
   }
   return questions.filter(Boolean);
 }
+
+/** Return retry guidance without exposing the dialogue's expected answer. */
+export function buildDialogueRetryResponse(turn, position, total) {
+  return {
+    correct: false,
+    hint: turn?.hint || null,
+    feedback: "Ответ пока не засчитан. Используй подсказку как направление и попробуй сформулировать реплику ещё раз.",
+    position,
+    total
+  };
+}
