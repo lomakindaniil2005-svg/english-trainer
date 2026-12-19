@@ -111,6 +111,8 @@ export async function recordLearningAttempt(db, {
     hintUsed
   });
   const { nextHalfLife, intervalHours, estimatedRecall, latency, recallBefore } = update;
+  const priorHalfLife = clamp(Number(prior?.half_life_hours || 24), MIN_HALF_LIFE_HOURS, MAX_HALF_LIFE_HOURS);
+  const halfLifeFactor = nextHalfLife / priorHalfLife;
 
   const wordMatch = /^word:(\d+)$/.exec(skillKey);
   if (wordMatch) {
@@ -137,7 +139,7 @@ export async function recordLearningAttempt(db, {
       updated_at=CURRENT_TIMESTAMP
   `).bind(
     userId, skillKey, nextHalfLife, 1, isCorrect ? 1 : 0, isCorrect ? 0 : 1,
-    intervalHours, latency, hintUsed ? 1 : 0, estimatedRecall
+    intervalHours, latency, hintUsed ? 1 : 0, estimatedRecall, halfLifeFactor
   ).run();
 
   return {
@@ -187,7 +189,7 @@ export async function prepareLearningAttemptStatements(db, {
     SELECT ?,?,?,1,?,?,CURRENT_TIMESTAMP,datetime('now','+'||?||' hours'),?,?,?,CURRENT_TIMESTAMP
     WHERE ${guard}
     ON CONFLICT(user_id,skill_key) DO UPDATE SET
-      half_life_hours=excluded.half_life_hours,
+      half_life_hours=MAX(0.25,MIN(4320,user_skill_memory.half_life_hours*?)),
       attempts=user_skill_memory.attempts+1,
       correct=user_skill_memory.correct+excluded.correct,
       wrong=user_skill_memory.wrong+excluded.wrong,
