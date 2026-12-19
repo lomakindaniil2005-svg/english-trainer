@@ -288,7 +288,7 @@ button, .bottom-nav a { -webkit-tap-highlight-color: transparent; touch-action: 
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline:3px solid #e6b83e;outline-offset:3px; }
 #status[aria-live], #voice-status[aria-live] { min-height:1.4em; }
 .telegram-dark { color:var(--telegram-text,#edf3ee);background:var(--telegram-bg,#17211b); }
-.telegram-dark body { color:var(--telegram-text,#edf3ee);background:var(--telegram-bg,#17211b); }
+
 .telegram-dark .card,
 .telegram-dark .quick-actions,
 .telegram-dark .path-unit,
