@@ -24,8 +24,7 @@ export function buildClozeExercise({ word, translation, exampleSentence }) {
   const pattern = new RegExp("(^|[^\\p{L}\\p{N}])(" + escapeRegExp(target) + ")(?=$|[^\\p{L}\\p{N}])", "iu");
   if (!pattern.test(sentence)) return null;
   return {
-    prompt: "Вставь пропущенное слово: " + sentence.replace(pattern, "$1_____"),
-    hint: translation ? "Перевод пропущенного слова: " + String(translation) : null
+    prompt: "Вставь пропущенное слово: " + sentence.replace(pattern, "$1_____")
   };
 }
 
@@ -52,4 +51,72 @@ export function buildChoiceOptions(correctAnswer, distractors = [], limit = 4) {
     [options[i], options[j]] = [options[j], options[i]];
   }
   return options;
+}
+
+
+/**
+ * Build a pedagogically ordered vocabulary sequence.
+ * A core lesson first builds recognition, then requires active recall,
+ * then applies a small subset in context and listening. It does not assign
+ * one random exercise type to each unrelated word.
+ */
+export function buildVocabularyPracticePlan(words, distractors = [], mode = "core") {
+  const limits = { core: 5, test: 8, review: 10, listening: 5, legendary: 5 };
+  const selected = (Array.isArray(words) ? words : []).slice(0, limits[mode] || 5);
+  const makeQuestion = (word, type) => {
+    const cloze = type === "cloze"
+      ? buildClozeExercise({ word: word.word, exampleSentence: word.example_sentence })
+      : null;
+    if (type === "cloze" && !cloze) return null;
+    const answer = type === "recognize" ? word.translation : word.word;
+    const prompt = type === "recognize"
+      ? "Выбери перевод слова: " + word.word
+      : type === "word_bank"
+        ? "Выбери английское слово по переводу: " + word.translation
+        : type === "listen"
+          ? "Прослушай произношение и выбери слово: " + word.translation
+          : cloze.prompt;
+    const candidates = [...selected, ...(Array.isArray(distractors) ? distractors : [])]
+      .filter(item => item.id !== word.id && item.part_of_speech === word.part_of_speech && item.level === word.level);
+    const pool = type === "recognize"
+      ? candidates.map(item => item.translation)
+      : candidates.map(item => item.word);
+    return {
+      id: word.id,
+      vocabulary_id: word.id,
+      type,
+      prompt,
+      answer,
+      options: buildChoiceOptions(answer, pool, 4),
+      example: word.example_sentence || null
+    };
+  };
+
+  if (mode === "listening") {
+    return selected.map(word => makeQuestion(word, "listen")).filter(Boolean);
+  }
+  if (mode === "review") {
+    return selected.map(word => makeQuestion(word,
+      Number(word.correct_streak || 0) >= 2 ? "word_bank" : "recognize"
+    )).filter(Boolean);
+  }
+  if (mode === "test") {
+    return selected.map(word => makeQuestion(word, "word_bank")).filter(Boolean);
+  }
+
+  const questions = [];
+  const firstPass = mode === "legendary" ? "word_bank" : "recognize";
+  for (const word of selected) questions.push(makeQuestion(word, firstPass));
+  if (mode !== "legendary") {
+    for (const word of selected) questions.push(makeQuestion(word, "word_bank"));
+  }
+  const contextual = selected.filter(word => word.example_sentence && String(word.example_sentence).trim());
+  for (const word of contextual.slice(0, 2)) {
+    const question = makeQuestion(word, "cloze");
+    if (question) questions.push(question);
+  }
+  if (mode !== "legendary") {
+    for (const word of selected.slice(0, 2)) questions.push(makeQuestion(word, "listen"));
+  }
+  return questions.filter(Boolean);
 }
