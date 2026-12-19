@@ -317,3 +317,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion: reduce) {
   .card, .quick-action { transition:none; }
 }
+
+
+/* Accessible progress ring and recovery action. */
+.ring {
+  position: relative;
+  border: 0;
+  background: conic-gradient(var(--gold) var(--progress, 0%), rgba(255,255,255,.2) 0);
+}
+.ring::before {
+  content: "";
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  background: #287458;
+}
+.ring span { position: relative; z-index: 1; }
+.retry-load { min-height:34px;margin:8px 0 0;padding:8px 12px;border-radius:10px;font-size:12px; }
