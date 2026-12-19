@@ -102,9 +102,8 @@ test("duplicate completion award does not duplicate XP or activity mirror", asyn
     const first=completionWrites(db);
     await awardXp({DB:db},{awardKey:"lesson:s1",userId:"u1",activityType:"lesson_completed",xpDelta:20,
       metadata:{},createdAt:first.at,before:first.before,guardSql:first.guard,guardBindings:["s1","u1",first.at]});
-    const second=completionWrites(db);
     const duplicate=await awardXp({DB:db},{awardKey:"lesson:s1",userId:"u1",activityType:"lesson_completed",xpDelta:20,
-      metadata:{},createdAt:second.at,before:second.before,guardSql:second.guard,guardBindings:["s1","u1",second.at]});
+      metadata:{},createdAt:first.at,guardSql:"EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='completed')",guardBindings:["s1","u1"]});
     assert.equal(duplicate.awarded,false);
     assert.equal(db.get("SELECT COUNT(*) n FROM xp_awards").n,1);
     assert.equal(db.get("SELECT COUNT(*) n FROM user_activity").n,1);
