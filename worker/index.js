@@ -1,6 +1,6 @@
 import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText } from "./voice.js";
 import { awardXp } from "./xp.js";
-import { recordLearningAttempt, updateIrtLite, rankAdaptiveItems } from "./learning.js";
+import { recordLearningAttempt, updateIrtLite, rankAdaptiveItems, prepareLearningAttemptStatements, prepareIrtLiteStatements } from "./learning.js";
 import { claimLessonAnswer } from "./session.js";
 import { COURSE_LEVELS, normalizeCourseLevel, courseLevelIndex } from "./curriculum.js";
 import { STATIC_FILES } from "./static-files.js";
@@ -533,36 +533,49 @@ async function api(request, env) {
     return json({session_id:sid,lesson,theory,grammar:grammar.results||[],questions:qs.map((q,i)=>({position:i+1,type:q.type,prompt:q.prompt,options:q.options,example:q.example,speak:q.type==="listen"?q.answer:undefined}))});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/answer"){
-    const b=await request.json(),sid=String(b.session_id||""),pos=Number(b.position),answer=String(b.answer||"").trim(),responseMs=Number.isFinite(Number(b.response_ms))?Math.max(0,Math.min(180000,Number(b.response_ms))):null,hintUsed=b.hint_used===true,s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);if(s.status!=="active")return json({error:"Session is not active"},409);
-    const it=await env.DB.prepare("SELECT * FROM lesson_session_items WHERE session_id=? AND position=? AND answered=0").bind(sid,pos-1).first();if(!it)return json({error:"Question unavailable"},400);
-    const norm=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," "),ok=norm(answer)===norm(it.expected_answer);
-    const claimed=await claimLessonAnswer(env.DB,{itemId:it.id,isCorrect:ok,answer});if(!claimed)return json({error:"Question was already answered. Refresh the lesson to continue."},409);
-    await env.DB.prepare("UPDATE lesson_sessions SET correct_answers=correct_answers+? WHERE id=?").bind(ok?1:0,sid).run();
+    const b=await request.json(),sid=String(b.session_id||""),pos=Number(b.position),answer=String(b.answer||"").trim(),responseMs=Number.isFinite(Number(b.response_ms))?Math.max(0,Math.min(180000,Number(b.response_ms))):null,hintUsed=b.hint_used===true,s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();
+    if(!s)return json({error:"Session not found"},404);
+    if(s.status!=="active")return json({error:"Session is not active"},409);
+    const it=await env.DB.prepare("SELECT * FROM lesson_session_items WHERE session_id=? AND position=? AND answered=0").bind(sid,pos-1).first();
+    if(!it)return json({error:"Question unavailable"},400);
+    const norm=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\\s+/g," "),ok=norm(answer)===norm(it.expected_answer);
+    const claimToken=crypto.randomUUID();
+    const guard="EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+    const statements=[
+      env.DB.prepare("UPDATE lesson_session_items SET answered=1,is_correct=?,user_answer=?,submission_token=? WHERE id=? AND answered=0 AND EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='active')").bind(ok?1:0,answer,claimToken,it.id,sid,user.id),
+      env.DB.prepare("UPDATE lesson_sessions SET correct_answers=correct_answers+? WHERE id=? AND user_id=? AND status='active' AND "+guard).bind(ok?1:0,sid,user.id,it.id,claimToken)
+    ];
+    if(!ok){
+      const mistake=it.grammar_question_id?JSON.stringify({grammar_question_id:it.grammar_question_id}):JSON.stringify({vocabulary_id:it.vocabulary_id});
+      statements.push(env.DB.prepare("UPDATE lesson_sessions SET mistakes_json=json_insert(COALESCE(mistakes_json,'[]'),'$[#]',json(?)) WHERE id=? AND user_id=? AND "+guard).bind(mistake,sid,user.id,it.id,claimToken));
+      statements.push(env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) SELECT ?,5 WHERE "+guard).bind(user.id,it.id,claimToken));
+      statements.push(env.DB.prepare("UPDATE user_hearts SET hearts=MAX(0,hearts-1),updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND "+guard).bind(user.id,it.id,claimToken));
+    }
+    let skillKey;
+    let translation;
+    let example=null;
     if(it.grammar_question_id){
       const gq=await env.DB.prepare("SELECT grammar_topic_id,explanation FROM lesson_grammar_questions WHERE id=?").bind(it.grammar_question_id).first();
-      if(!ok){const m=JSON.parse(s.mistakes_json||"[]");m.push({grammar_question_id:it.grammar_question_id});await env.DB.prepare("UPDATE lesson_sessions SET mistakes_json=? WHERE id=?").bind(JSON.stringify(m),sid).run();await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();await env.DB.prepare("UPDATE user_hearts SET hearts=MAX(0,hearts-1),updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();}
-      const skillKey="grammar:"+gq.grammar_topic_id;
-      await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct,response_ms,hint_used) VALUES(?,?,?,?,?,?)").bind(user.id,String(it.id),skillKey,ok?1:0,responseMs,hintUsed?1:0).run();
-      await recordLearningAttempt(env.DB,{userId:user.id,skillKey,isCorrect:ok,responseMs,hintUsed});
-      await updateIrtLite(env.DB,{userId:user.id,skillKey,isCorrect:ok});
-      const grammarHearts=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
-      return json({correct:ok,expected:it.expected_answer,translation:gq?.explanation||"Повтори правило и примеры.",example:null,hearts:grammarHearts?.hearts??5,feedback:ok?"Верно!":"Ошибка — вернись к правилу и попробуй снова."});
-    }
-    if(!ok){const m=JSON.parse(s.mistakes_json||"[]");m.push({vocabulary_id:it.vocabulary_id});await env.DB.prepare("UPDATE lesson_sessions SET mistakes_json=? WHERE id=?").bind(JSON.stringify(m),sid).run();}
-    const w=await env.DB.prepare("SELECT translation,example_sentence FROM vocabulary WHERE id=?").bind(it.vocabulary_id).first();
-    const prior=await env.DB.prepare("SELECT repetitions,correct_streak FROM user_word_progress WHERE user_id=? AND vocabulary_id=?").bind(user.id,it.vocabulary_id).first();
-    if(ok){
-      const reps=(prior?.repetitions||0)+1,streak=(prior?.correct_streak||0)+1;
-      await env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,last_reviewed_at) VALUES(?,?,'learning',?,?,datetime('now')) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learning',repetitions=excluded.repetitions,correct_streak=excluded.correct_streak,last_reviewed_at=CURRENT_TIMESTAMP").bind(user.id,it.vocabulary_id,reps,streak).run();
+      if(!gq)return json({error:"Grammar question data unavailable"},500);
+      skillKey="grammar:"+gq.grammar_topic_id;
+      translation=gq.explanation||"Повтори правило и примеры.";
     }else{
-      await env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,last_reviewed_at) VALUES(?,?,'learning',0,0,datetime('now')) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learning',correct_streak=0,last_reviewed_at=CURRENT_TIMESTAMP").bind(user.id,it.vocabulary_id).run();
-      await env.DB.prepare("UPDATE user_hearts SET hearts=MAX(0,hearts-1),updated_at=CURRENT_TIMESTAMP WHERE user_id=?").bind(user.id).run();
+      const w=await env.DB.prepare("SELECT translation,example_sentence FROM vocabulary WHERE id=?").bind(it.vocabulary_id).first();
+      skillKey="word:"+it.vocabulary_id;
+      translation=w?.translation;
+      example=w?.example_sentence??null;
+      const progressSql=ok
+        ? "INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,last_reviewed_at) SELECT ?,?,'learning',1,1,CURRENT_TIMESTAMP WHERE "+guard+" ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learning',repetitions=user_word_progress.repetitions+1,correct_streak=user_word_progress.correct_streak+1,last_reviewed_at=CURRENT_TIMESTAMP"
+        : "INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,last_reviewed_at) SELECT ?,?,'learning',0,0,CURRENT_TIMESTAMP WHERE "+guard+" ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learning',correct_streak=0,last_reviewed_at=CURRENT_TIMESTAMP";
+      statements.push(env.DB.prepare(progressSql).bind(user.id,it.vocabulary_id,it.id,claimToken));
     }
-    await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct,response_ms,hint_used) VALUES(?,?,?,?,?,?)").bind(user.id,String(it.id),"word:"+it.vocabulary_id,ok?1:0,responseMs,hintUsed?1:0).run();
-    await recordLearningAttempt(env.DB,{userId:user.id,skillKey:"word:"+it.vocabulary_id,isCorrect:ok,responseMs,hintUsed});
-    await updateIrtLite(env.DB,{userId:user.id,skillKey:"word:"+it.vocabulary_id,isCorrect:ok});
+    statements.push(env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct,response_ms,hint_used) SELECT ?,?,?,?,?,? WHERE "+guard).bind(user.id,String(it.id),skillKey,ok?1:0,responseMs,hintUsed?1:0,it.id,claimToken));
+    statements.push(...await prepareLearningAttemptStatements(env.DB,{userId:user.id,skillKey,isCorrect:ok,responseMs,hintUsed,claimItemId:it.id,claimToken}));
+    statements.push(...await prepareIrtLiteStatements(env.DB,{userId:user.id,skillKey,isCorrect:ok,claimItemId:it.id,claimToken}));
+    const results=await env.DB.batch(statements);
+    if(Number(results?.[0]?.meta?.changes??0)!==1)return json({error:"Question was already answered. Refresh the lesson to continue."},409);
     const hearts=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
-    return json({correct:ok,expected:it.expected_answer,translation:w?.translation,example:w?.example_sentence,hearts:hearts?.hearts??5,feedback:ok?"Верно!":"Ошибка — это слово вернётся в повторение."});
+    return json({correct:ok,expected:it.expected_answer,translation,example,hearts:hearts?.hearts??5,feedback:ok?"Верно!":it.grammar_question_id?"Ошибка — вернись к правилу и попробуй снова.":"Ошибка — это слово вернётся в повторение."});
   }
   if(request.method==="POST"&&url.pathname==="/api/session/complete"){
     const b=await request.json(),sid=String(b.session_id||""),s=await env.DB.prepare("SELECT * FROM lesson_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();if(!s)return json({error:"Session not found"},404);if(s.status==="completed")return json({ok:true,already_completed:true,xp:0,xp_awarded:0});if(s.status!=="active")return json({error:"Session is not active"},409);
