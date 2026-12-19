@@ -62,7 +62,19 @@ export function buildChoiceOptions(correctAnswer, distractors = [], limit = 4) {
  */
 export function buildVocabularyPracticePlan(words, distractors = [], mode = "core") {
   const limits = { core: 5, test: 8, review: 10, listening: 5, legendary: 5 };
-  const selected = (Array.isArray(words) ? words : []).slice(0, limits[mode] || 5);
+  const ordered = Array.isArray(words) ? words : [];
+  let selected;
+  if (mode === "core") {
+    const fresh = ordered.filter(word => !word.progress_status || word.progress_status === "new");
+    const due = ordered.filter(word => Number(word.is_due) === 1 && word.progress_status !== "new");
+    selected = [...fresh.slice(0, 4), ...due.slice(0, 1)];
+    for (const word of ordered) {
+      if (selected.length >= limits.core) break;
+      if (!selected.some(item => item.id === word.id)) selected.push(word);
+    }
+  } else {
+    selected = ordered.slice(0, limits[mode] || 5);
+  }
   const makeQuestion = (word, type) => {
     const cloze = type === "cloze"
       ? buildClozeExercise({ word: word.word, exampleSentence: word.example_sentence })
