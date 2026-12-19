@@ -191,7 +191,12 @@ async function sendTelegramLessonIntro(env, chatId, lessonId) {
   const row = await env.DB.prepare(
     "SELECT title,learning_goal,intro,sections_json,examples_json,common_errors_json,takeaway FROM lesson_theory WHERE lesson_id=?"
   ).bind(lessonId).first();
-  if (!row) return false;
+  if (!row) {
+    const lesson = await env.DB.prepare("SELECT title,description FROM lessons WHERE id=?").bind(lessonId).first();
+    if (!lesson) return false;
+    await sendMessage(env, chatId, "📘 <b>" + escapeTelegramHtml(lesson.title) + "</b>\n🎯 Цель: изучить материал урока и применить его в упражнениях.\n\n" + escapeTelegramHtml(lesson.description || "Сначала познакомься с материалом, затем закрепи его практикой."));
+    return true;
+  }
   const lines = ["📘 <b>" + escapeTelegramHtml(row.title || "Тема урока") + "</b>"];
   if (row.learning_goal) lines.push("🎯 " + escapeTelegramHtml(row.learning_goal));
   if (row.intro) lines.push("", escapeTelegramHtml(row.intro));
@@ -208,6 +213,12 @@ async function sendTelegramLessonIntro(env, chatId, lessonId) {
   for (const example of examples.slice(0, 2)) {
     if (example.en) lines.push("", "• <b>" + escapeTelegramHtml(example.en) + "</b>" +
       (example.ru ? " — " + escapeTelegramHtml(example.ru) : ""));
+  }
+  let errors = [];
+  try { errors = JSON.parse(row.common_errors_json || "[]"); } catch {}
+  for (const error of errors.slice(0, 2)) {
+    if (error.wrong && error.right) lines.push("", "⚠️ " + escapeTelegramHtml(error.wrong) + " → " + escapeTelegramHtml(error.right));
+    if (error.why) lines.push(escapeTelegramHtml(error.why));
   }
   if (row.takeaway) lines.push("", "💡 " + escapeTelegramHtml(row.takeaway));
   await sendMessage(env, chatId, lines.join("\n"));
