@@ -17,3 +17,5 @@ jobs:
       - run: node --check worker/index.js
       - run: node --check worker/learning.js
       - run: node --check worker/curriculum.js
+      - run: node --check web/app.js
+      - run: node --check worker/static-files.js
