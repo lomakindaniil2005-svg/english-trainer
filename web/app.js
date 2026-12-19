@@ -265,14 +265,15 @@ async function startPlacement(headers){
 function renderPlacementQuestion(){
   const p=activePlacement,body=$("placement-body");if(!p)return;
   if(p.index>=p.questions.length){completePlacement();return;}
-  const q=p.questions[p.index];body.innerHTML="<p>"+(p.index+1)+"/"+p.questions.length+"</p><h3>"+escapeHtml(q.prompt)+"</h3><div class='answer-options'>"+q.options.map(o=>"<button data-placement-answer='"+escapeHtml(o)+"'>"+escapeHtml(o)+"</button>").join("")+"</div>";
+  const q=p.questions[p.index];const kind=q.kind==="grammar"?"ГРАММАТИКА":"СЛОВАРЬ";body.innerHTML="<p>"+(p.index+1)+"/"+p.questions.length+" · "+escapeHtml(q.level)+" · "+kind+"</p><h3>"+escapeHtml(q.prompt)+"</h3><div class='answer-options'>"+q.options.map(o=>"<button data-placement-answer='"+escapeHtml(o)+"'>"+escapeHtml(o)+"</button>").join("")+"</div>";
   body.querySelectorAll("[data-placement-answer]").forEach(b=>b.onclick=()=>{p.answers.push({position:q.position,answer:b.dataset.placementAnswer});p.index++;renderPlacementQuestion();});
 }
 async function completePlacement(){
   const p=activePlacement,body=$("placement-body");body.textContent="Определяем уровень…";
   const r=await fetch("/api/placement/complete",{method:"POST",headers:p.headers,body:JSON.stringify({attempt_id:p.id,answers:p.answers})});const d=await r.json();
   if(!r.ok){body.textContent=d.error||"Не удалось завершить тест.";return;}
-  body.innerHTML="<div class='feedback'>Твой предварительный уровень: <b>"+escapeHtml(d.level)+"</b><br>Тест завершён. Стартовый раздел тропы обновлён.</div><button id='placement-done' class='answer-button'>Перейти к тропе</button>";
+  const breakdown=Object.entries(d.score||{}).filter(([,value])=>value.total>0).map(([level,value])=>"<p><b>"+escapeHtml(level)+"</b>: словарь "+value.vocabulary.correct+"/"+value.vocabulary.total+" · грамматика "+value.grammar.correct+"/"+value.grammar.total+"</p>").join("");
+  body.innerHTML="<div class='feedback'><p>Твой предварительный уровень: <b>"+escapeHtml(d.level)+"</b></p><p>"+escapeHtml(d.message||"Диагностика завершена.")+"</p>"+breakdown+"</div><button id='placement-done' class='answer-button'>Перейти к тропе</button>";
   $("placement-done").onclick=()=>location.reload();activePlacement=null;
 }
 let activePathSession=null;
