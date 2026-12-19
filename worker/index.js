@@ -189,7 +189,7 @@ async function handleWebhook(request, env) {
   const rawText = (message.text || "").trim();
   const text = keyboardCommands[rawText] || rawText;
   if (text.startsWith("/start")) {
-    const appUrl = String(env.PUBLIC_APP_URL || new URL(request.url).origin).replace(/\\/$/, "");
+    const appUrl = String(env.PUBLIC_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
     const keyboard = {
       keyboard: [
         [{ text: "🚀 Открыть приложение", web_app: { url: appUrl } }],
