@@ -282,7 +282,9 @@ async function startPathLesson(id,headers,mode="core"){
   showAppPage("path-section");
   const box=$("path-practice"),body=$("path-practice-body");box.hidden=false;body.textContent="Создаём урок…";box.scrollIntoView({behavior:"smooth"});
   const r=await fetch("/api/session/start",{method:"POST",headers,body:JSON.stringify({lesson_id:id,mode})});const d=await r.json();if(!r.ok){body.textContent=d.error||"Не удалось начать урок.";return;}
-  $("path-practice-title").textContent=d.lesson.title;activePathSession={id:d.session_id,lesson:d.lesson||null,questions:d.questions,grammar:d.grammar||[],theory:d.theory||null,index:0,wrong:[],retry:false,headers};showAppPage("path-section");$("path-practice").scrollIntoView({behavior:"smooth",block:"start"});if(d.theory)renderLessonIntro();else renderPathQuestion();
+  $("path-practice-title").textContent=d.lesson.title;const grammarTopics=d.grammar||[];
+  const fallbackTheory={title:d.lesson?.title||"Тема урока",learning_goal:"Понять материал и применить его в упражнениях.",intro:d.lesson?.description||"Сначала познакомься с новыми словами и правилом, затем проверь себя.",sections:grammarTopics.map(g=>({heading:g.title,body:g.explanation})),examples:[],common_errors:[],takeaway:"Старайся не угадывать, а вспоминать ответ самостоятельно."};
+  activePathSession={id:d.session_id,lesson:d.lesson||null,questions:d.questions,grammar:grammarTopics,theory:d.theory||fallbackTheory,index:0,wrong:[],retry:false,headers};showAppPage("path-section");$("path-practice").scrollIntoView({behavior:"smooth",block:"start"});renderLessonIntro();
 }
 function renderLessonIntro(){
   const s=activePathSession,t=s?.theory,body=$("path-practice-body");if(!s||!t){renderPathQuestion();return;}
