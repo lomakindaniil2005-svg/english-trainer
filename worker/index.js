@@ -583,13 +583,17 @@ async function api(request, env) {
     if(s.status!=="active")return json({error:"Session is not active"},409);
     const left=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND answered=0").bind(sid).first();
     if(left?.n)return json({error:"Answer every question first"},400);
-    const wrong=await env.DB.prepare("SELECT COUNT(*) n FROM lesson_session_items WHERE session_id=? AND is_correct=0").bind(sid).first();
-    if(wrong?.n){
-      await env.DB.batch([
-        env.DB.prepare("UPDATE lesson_session_items SET answered=0,is_correct=NULL,user_answer=NULL,submission_token=NULL WHERE session_id=? AND is_correct=0 AND EXISTS (SELECT 1 FROM lesson_sessions WHERE id=? AND user_id=? AND status='active')").bind(sid,sid,user.id),
-        env.DB.prepare("UPDATE lesson_sessions SET correct_answers=0,total_questions=(SELECT COUNT(*) FROM lesson_session_items WHERE session_id=?) WHERE id=? AND user_id=? AND status='active'").bind(sid,sid,user.id)
-      ]);
-      return json({ok:false,retry:wrong.n,score:s.correct_answers,total:s.total_questions,message:"Ошибки возвращены в конец урока. Повтори их, чтобы завершить занятие."});
+    const wrongRows=await env.DB.prepare("SELECT id,submission_token FROM lesson_session_items WHERE session_id=? AND is_correct=0").bind(sid).all();
+    const wrongItems=wrongRows.results||[];
+    if(wrongItems.length){
+      const retryPredicate=wrongItems.map(()=>"(id=? AND submission_token IS ? AND is_correct=0)").join(" OR ");
+      const retryBindings=wrongItems.flatMap(item=>[item.id,item.submission_token??null]);
+      const retryStatements=[
+        env.DB.prepare("UPDATE lesson_sessions SET correct_answers=0,total_questions=(SELECT COUNT(*) FROM lesson_session_items WHERE session_id=?) WHERE id=? AND user_id=? AND status='active' AND EXISTS (SELECT 1 FROM lesson_session_items WHERE session_id=? AND ("+retryPredicate+"))").bind(sid,sid,user.id,sid,...retryBindings),
+        ...wrongItems.map(item=>env.DB.prepare("UPDATE lesson_session_items SET answered=0,is_correct=NULL,user_answer=NULL,submission_token=NULL WHERE id=? AND is_correct=0 AND submission_token IS ?").bind(item.id,item.submission_token??null))
+      ];
+      await env.DB.batch(retryStatements);
+      return json({ok:false,retry:wrongItems.length,score:s.correct_answers,total:s.total_questions,message:"Ошибки возвращены в конец урока. Повтори их, чтобы завершить занятие."});
     }
     const final=await env.DB.prepare("SELECT SUM(CASE WHEN is_correct=1 THEN 1 ELSE 0 END) score,COUNT(*) total FROM lesson_session_items WHERE session_id=?").bind(sid).first();
     const score=final?.score||0,total=final?.total||s.total_questions,passed=score>=Math.ceil(total*.75),xp=passed?(s.step_type==="legendary"?40:s.step_type==="review"||s.step_type==="listening"?10:20):5;
