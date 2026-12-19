@@ -153,11 +153,145 @@ function escapeTelegramHtml(value) {
   return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+async function createTelegramInitData(user, botToken) {
+  const tgUser = {
+    id: Number(user.telegram_id),
+    first_name: user.display_name || "Learner",
+    ...(user.username ? { username: user.username } : {})
+  };
+  if (!Number.isSafeInteger(tgUser.id) || tgUser.id < 1) throw new Error("Invalid Telegram user id");
+  const params = new URLSearchParams({
+    auth_date: String(Math.floor(Date.now() / 1000)),
+    user: JSON.stringify(tgUser)
+  });
+  const encoder = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey("raw", encoder.encode("WebAppData"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const secret = await crypto.subtle.sign("HMAC", baseKey, encoder.encode(botToken));
+  const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const checkString = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => k + "=" + v).join("\n");
+  const signature = new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(checkString)));
+  params.set("hash", [...signature].map(byte => byte.toString(16).padStart(2, "0")).join(""));
+  return params.toString();
+}
+
+async function callTelegramLearningApi(env, user, pathname, body) {
+  const initData = await createTelegramInitData(user, env.TELEGRAM_BOT_TOKEN);
+  const response = await api(new Request("https://internal.local" + pathname, {
+    method: "POST",
+    headers: { authorization: initData, "content-type": "application/json" },
+    body: JSON.stringify(body || {})
+  }), env);
+  const payload = await response.json();
+  if (!response.ok) throw new Error(payload.error || "Не удалось выполнить действие урока.");
+  return payload;
+}
+
+async function sendTelegramLessonQuestion(env, chatId, userId, sessionId) {
+  const session = await env.DB.prepare("SELECT s.id,s.lesson_id,s.total_questions,l.title FROM lesson_sessions s JOIN lessons l ON l.id=s.lesson_id WHERE s.id=? AND s.user_id=? AND s.status='active'").bind(sessionId, userId).first();
+  if (!session) return false;
+  const item = await env.DB.prepare("SELECT id,position,exercise_type,prompt,options_json FROM lesson_session_items WHERE session_id=? AND answered=0 ORDER BY position LIMIT 1").bind(sessionId).first();
+  if (!item) return false;
+  let options = [];
+  try { options = JSON.parse(item.options_json || "[]"); } catch { options = []; }
+  const header = "📚 <b>" + escapeTelegramHtml(session.title) + "</b>\nВопрос " + (item.position + 1) + " из " + session.total_questions + "\n\n";
+  const markup = Array.isArray(options) && options.length
+    ? { inline_keyboard: options.slice(0, 8).map((option, index) => [{ text: String(option).slice(0, 55), callback_data: "le:" + sessionId + ":" + (item.position + 1) + ":" + index }]) }
+    : { force_reply: true, selective: true, input_field_placeholder: "Напиши ответ на вопрос" };
+  const telegramPrompt = item.exercise_type === "listen"
+    ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\s*/i, "Напиши английское слово по переводу: ")
+    : item.prompt;
+  await sendMessage(env, chatId, header + escapeTelegramHtml(telegramPrompt) + (Array.isArray(options) && options.length ? "" : "\n\n✍️ Ответь именно на это сообщение."), markup);
+  return true;
+}
+
+async function finishOrContinueTelegramLesson(env, user, chatId, sessionId, feedback) {
+  if (feedback) await sendMessage(env, chatId, feedback);
+  const next = await env.DB.prepare("SELECT position FROM lesson_session_items WHERE session_id=? AND answered=0 ORDER BY position LIMIT 1").bind(sessionId).first();
+  if (next) {
+    await sendTelegramLessonQuestion(env, chatId, user.id, sessionId);
+    return;
+  }
+  const completion = await callTelegramLearningApi(env, user, "/api/session/complete", { session_id: sessionId });
+  if (completion.retry) {
+    await sendMessage(env, chatId, "🔁 Остались ошибки. Повторим их — так материал закрепится.");
+    await sendTelegramLessonQuestion(env, chatId, user.id, sessionId);
+    return;
+  }
+  await sendMessage(env, chatId, "🏆 <b>Урок завершён!</b>\nРезультат: " + completion.score + "/" + completion.total + "\n⭐ Получено: " + completion.xp + " XP\n\nПродолжим? Напиши /study.");
+}
+
+async function answerTelegramLesson(env, user, chatId, sessionId, position, answer) {
+  const result = await callTelegramLearningApi(env, user, "/api/session/answer", {
+    session_id: sessionId,
+    position,
+    answer: String(answer || "").slice(0, 300)
+  });
+  const feedback = result.correct
+    ? "✅ <b>Верно!</b> " + escapeTelegramHtml(result.translation || result.feedback || "")
+    : "❌ <b>Пока неверно.</b> Правильный ответ: <b>" + escapeTelegramHtml(result.expected || "") + "</b>\n" + escapeTelegramHtml(result.translation || result.feedback || "Запомни и попробуй ещё раз.");
+  await finishOrContinueTelegramLesson(env, user, chatId, sessionId, feedback);
+}
+
+async function submitTelegramLessonAnswer(env, user, chatId, sessionId, position, answer) {
+  try {
+    await answerTelegramLesson(env, user, chatId, sessionId, position, answer);
+  } catch (error) {
+    const message = String(error?.message || "");
+    if (/already answered|Question unavailable|not active/i.test(message)) {
+      await sendMessage(env, chatId, "Этот ответ уже обработан или вопрос закрыт. Напиши /study, чтобы синхронизировать урок.");
+      return;
+    }
+    console.error("Telegram lesson answer failed", message);
+    await sendMessage(env, chatId, "Не удалось подтвердить ответ с сервером. Напиши /study, чтобы проверить состояние урока перед повторной отправкой.");
+  }
+}
+
+async function handleTelegramLessonCallback(env, callback, user) {
+  const match = /^le:([a-f0-9-]{36}):(\d+):(\d+)$/.exec(String(callback.data || ""));
+  if (!match) return false;
+  const [, sessionId, positionRaw, optionRaw] = match;
+  const position = Number(positionRaw), optionIndex = Number(optionRaw);
+  const item = await env.DB.prepare("SELECT i.options_json FROM lesson_session_items i JOIN lesson_sessions s ON s.id=i.session_id WHERE i.session_id=? AND i.position=? AND i.answered=0 AND s.user_id=? AND s.status='active'").bind(sessionId, position - 1, user.id).first();
+  if (!item) {
+    await sendMessage(env, callback.message.chat.id, "Этот вопрос уже закрыт. Напиши /study, чтобы продолжить занятие.");
+    return true;
+  }
+  let options = [];
+  try { options = JSON.parse(item.options_json || "[]"); } catch { options = []; }
+  if (!Array.isArray(options) || !Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= options.length) {
+    await sendMessage(env, callback.message.chat.id, "Вариант ответа больше недоступен. Напиши /study.");
+    return true;
+  }
+  await submitTelegramLessonAnswer(env, user, callback.message.chat.id, sessionId, position, options[optionIndex]);
+  return true;
+}
+
+async function handleTelegramLessonText(env, message, user, text) {
+  if (!text || text.startsWith("/") || message.chat?.type !== "private") return false;
+  const reply = message.reply_to_message;
+  if (!reply?.from?.is_bot || typeof reply.text !== "string") return false;
+  const session = await env.DB.prepare("SELECT id FROM lesson_sessions WHERE user_id=? AND status='active' ORDER BY rowid DESC LIMIT 1").bind(user.id).first();
+  if (!session) return false;
+  const item = await env.DB.prepare("SELECT position,prompt,exercise_type FROM lesson_session_items WHERE session_id=? AND answered=0 ORDER BY position LIMIT 1").bind(session.id).first();
+  if (!item) return false;
+  const expectedPrompt = item.exercise_type === "listen"
+    ? String(item.prompt || "").replace(/^Прослушай слово и напиши его:\s*/i, "Напиши английское слово по переводу: ")
+    : String(item.prompt || "");
+  if (!expectedPrompt || !String(reply.text).includes(expectedPrompt)) return false;
+  await submitTelegramLessonAnswer(env, user, message.chat.id, session.id, item.position + 1, text);
+  return true;
+}
+
 async function handleWebhook(request, env) {
   if (env.TELEGRAM_WEBHOOK_SECRET && request.headers.get("x-telegram-bot-api-secret-token") !== env.TELEGRAM_WEBHOOK_SECRET) return json({ error: "Unauthorized" }, 401);
   const update = await request.json();
   const callback = update.callback_query;
   if (callback?.id) await telegram("answerCallbackQuery", env.TELEGRAM_BOT_TOKEN, { callback_query_id: callback.id });
+  if (callback?.data && String(callback.data).startsWith("le:")) {
+    const callbackUser = await ensureUser(env.DB, callback.from);
+    await handleTelegramLessonCallback(env, callback, callbackUser);
+    return json({ ok: true });
+  }
   const callbackCommands = { study:"/study", progress:"/progress", voice:"/voice", goal:"/goal", goal5:"/goal 5", goal10:"/goal 10", goal15:"/goal 15", goal20:"/goal 20", leaderboard:"/leaderboard", help:"/help" };
   const keyboardCommands = {
     "📚 Учиться": "/study",
@@ -187,6 +321,7 @@ async function handleWebhook(request, env) {
   }
   const rawText = (message.text || "").trim();
   const text = keyboardCommands[rawText] || rawText;
+  if (await handleTelegramLessonText(env, message, user, text)) return json({ ok: true });
   const configuredAppUrl = String(env.PUBLIC_APP_URL || "https://english-trainer.lomakindaniil2005.workers.dev/").trim();
   let appUrl = "https://english-trainer.lomakindaniil2005.workers.dev/";
   try {
@@ -263,25 +398,22 @@ async function handleWebhook(request, env) {
   } else if (/^\/search(?:@\w+)?(?:\s|$)/i.test(text)) {
     await sendMessage(env, message.chat.id, "Поиск по библиотеке убран из ученического интерфейса. Нужные материалы встроены в последовательный курс.");
   } else if (text.startsWith("/study")) {
-    const lesson = await getNextCourseLesson(env.DB,user);
-    if(!lesson){
-      await sendMessage(env,message.chat.id,"🎉 Ты прошёл доступный курс! Повтори слова или проверь свой уровень.");
+    const active = await env.DB.prepare("SELECT id FROM lesson_sessions WHERE user_id=? AND status='active' ORDER BY rowid DESC LIMIT 1").bind(user.id).first();
+    if (active) {
+      await sendMessage(env, message.chat.id, "↩️ Продолжаем незавершённый урок.");
+      const resumed = await sendTelegramLessonQuestion(env, message.chat.id, user.id, active.id);
+      if (!resumed) await finishOrContinueTelegramLesson(env, user, message.chat.id, active.id);
     } else {
-      const limit=Math.min(Number(user.daily_word_goal)||10,20);
-      const rows=await env.DB.prepare(`SELECT v.id,v.word,v.translation,v.transcription,v.example_sentence
-        FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id
-        LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=?
-        WHERE lw.lesson_id=? AND (p.vocabulary_id IS NULL OR p.status='new')
-        ORDER BY lw.sort_order,v.id LIMIT ?`).bind(user.id,lesson.id,limit).all();
-      if(!rows.results?.length){
-        await sendMessage(env,message.chat.id,"В уроке «"+escapeTelegramHtml(lesson.title)+"» новые слова уже отмечены. Открой вкладку «Курс» и заверши проверку урока.");
+      const lesson = await getNextCourseLesson(env.DB, user);
+      if (!lesson) {
+        await sendMessage(env, message.chat.id, "🎉 Ты прошёл доступный курс! Повтори слова или проверь свой уровень.");
       } else {
-        await env.DB.batch(rows.results.map(v=>env.DB.prepare("INSERT OR IGNORE INTO user_word_progress(user_id,vocabulary_id,status) VALUES(?,?,'new')").bind(user.id,v.id)));
-        const body=rows.results.map((v,i)=>`${i+1}. <b>${escapeTelegramHtml(v.word)}</b> — ${escapeTelegramHtml(v.translation)}${v.transcription ? " ["+escapeTelegramHtml(v.transcription)+"]" : ""}${v.example_sentence ? "\n<i>"+escapeTelegramHtml(v.example_sentence)+"</i>" : ""}`).join("\n\n");
-        await sendMessage(env,message.chat.id,"📚 <b>"+escapeTelegramHtml(lesson.title)+"</b>\n\n"+body+"\n\nПовторяй вслух и заверши урок в разделе «Курс».",appButton);
+        const session = await callTelegramLearningApi(env, user, "/api/session/start", { lesson_id: lesson.id, mode: "core" });
+        await sendMessage(env, message.chat.id, "🚀 Начинаем интерактивный урок. Отвечай кнопками или сообщением — прогресс сохранится в общем профиле.");
+        const started = await sendTelegramLessonQuestion(env, message.chat.id, user.id, session.session_id);
+        if (!started) await sendMessage(env, message.chat.id, "В этом уроке пока нет доступных вопросов. Попробуй открыть курс в Mini App.");
       }
     }
-    await sendMessage(env,message.chat.id,"В Mini App доступны интерактивные упражнения, грамматика и повторение.",appButton);
   } else if (text.startsWith("/help")) {
     await sendMessage(env, message.chat.id, "<b>Lera English — обучение английскому</b>\n📚 Учиться — слова и уроки на сегодня\n🎙️ Голос — практика произношения\n📊 Прогресс — выученные слова и XP\n🎯 Цель — настройка ежедневной нагрузки\n🏆 Рейтинг — результаты за 7 дней\n\nГрамматика и новые слова изучаются внутри последовательного курса.", appButton);
   } else {
