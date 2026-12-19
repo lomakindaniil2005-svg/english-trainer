@@ -235,7 +235,7 @@ async function handleTelegramLessonCallback(env, callback, user) {
   if (!match) return false;
   const [, sessionId, positionRaw, optionRaw] = match;
   const position = Number(positionRaw), optionIndex = Number(optionRaw);
-  const item = await env.DB.prepare("SELECT i.options_json FROM lesson_session_items i JOIN lesson_sessions s ON s.id=i.session_id WHERE i.session_id=? AND i.position=? AND s.user_id=? AND s.status='active'").bind(sessionId, position - 1, user.id).first();
+  const item = await env.DB.prepare("SELECT i.options_json FROM lesson_session_items i JOIN lesson_sessions s ON s.id=i.session_id WHERE i.session_id=? AND i.position=? AND i.answered=0 AND s.user_id=? AND s.status='active'").bind(sessionId, position - 1, user.id).first();
   if (!item) {
     await sendMessage(env, callback.message.chat.id, "Этот вопрос уже закрыт. Напиши /study, чтобы продолжить занятие.");
     return true;
@@ -378,7 +378,8 @@ async function handleWebhook(request, env) {
     const active = await env.DB.prepare("SELECT id FROM lesson_sessions WHERE user_id=? AND status='active' ORDER BY rowid DESC LIMIT 1").bind(user.id).first();
     if (active) {
       await sendMessage(env, message.chat.id, "↩️ Продолжаем незавершённый урок.");
-      await sendTelegramLessonQuestion(env, message.chat.id, user.id, active.id);
+      const resumed = await sendTelegramLessonQuestion(env, message.chat.id, user.id, active.id);
+      if (!resumed) await finishOrContinueTelegramLesson(env, user, message.chat.id, active.id);
     } else {
       const lesson = await getNextCourseLesson(env.DB, user);
       if (!lesson) {
