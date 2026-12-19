@@ -17,7 +17,7 @@ function escapeRegExp(value) {
 }
 
 /** Build a cloze only when the target appears as a complete word/phrase. */
-export function buildClozeExercise({ word, translation, exampleSentence }) {
+export function buildClozeExercise({ word, exampleSentence }) {
   const target = String(word || "").trim();
   const sentence = String(exampleSentence || "");
   if (!target || !sentence) return null;
