@@ -194,7 +194,10 @@ async function sendTelegramLessonIntro(env, chatId, lessonId) {
   if (!row) {
     const lesson = await env.DB.prepare("SELECT title,description FROM lessons WHERE id=?").bind(lessonId).first();
     if (!lesson) return false;
-    await sendMessage(env, chatId, "📘 <b>" + escapeTelegramHtml(lesson.title) + "</b>\n🎯 Цель: изучить материал урока и применить его в упражнениях.\n\n" + escapeTelegramHtml(lesson.description || "Сначала познакомься с материалом, затем закрепи его практикой."));
+    const rules = await env.DB.prepare("SELECT gt.title,gt.explanation FROM lesson_grammar_topics lgt JOIN grammar_topics gt ON gt.id=lgt.grammar_topic_id WHERE lgt.lesson_id=? ORDER BY lgt.sort_order LIMIT 2").bind(lessonId).all();
+    const lines = ["📘 <b>" + escapeTelegramHtml(lesson.title) + "</b>", "🎯 Цель: изучить материал урока и применить его в упражнениях.", "", escapeTelegramHtml(lesson.description || "Сначала познакомься с материалом, затем закрепи его практикой.")];
+    for (const rule of rules.results || []) lines.push("", "<b>" + escapeTelegramHtml(rule.title) + "</b>", escapeTelegramHtml(rule.explanation || ""));
+    await sendMessage(env, chatId, lines.join("\n"));
     return true;
   }
   const lines = ["📘 <b>" + escapeTelegramHtml(row.title || "Тема урока") + "</b>"];
