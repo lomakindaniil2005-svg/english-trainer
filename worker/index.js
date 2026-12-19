@@ -2,7 +2,7 @@ import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compare
 import { awardXp } from "./xp.js";
 import { buildChoiceOptions, buildVocabularyPracticePlan } from "./session.js";
 import { rankAdaptiveItems, prepareLearningAttemptStatements, prepareIrtLiteStatements } from "./learning.js";
-import { COURSE_LEVELS, normalizeCourseLevel, courseLevelIndex } from "./curriculum.js";
+import { COURSE_LEVELS, normalizeCourseLevel, courseLevelIndex, inferPlacementLevel } from "./curriculum.js";
 import { STATIC_FILES } from "./static-files.js";
 
 if (typeof STATIC_FILES["/app.js"] === "string") {
@@ -611,37 +611,67 @@ async function api(request, env) {
     return json({words:rows.results||[],target:limit,lesson:{id:lesson.id,title:lesson.title,level:lesson.level,unit_number:lesson.unit_number}});
   }
   if(request.method==="GET"&&url.pathname==="/api/placement/start"){
-    const bands=[["PRE-A1",4],["A1",4],["A2",4],["B1",5],["B2",5],["C1",4],["C2",4]],questions=[];
-    for(const [level,count] of bands){
-      const rows=await env.DB.prepare("SELECT id,word,translation FROM vocabulary WHERE level=? AND COALESCE(source,'') NOT LIKE 'Повторение%' ORDER BY RANDOM() LIMIT ?").bind(level,count).all();
-      for(const w of rows.results||[]){
-        let distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level=? AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(level,w.translation).all();
-        if((distractors.results||[]).length<3)distractors=await env.DB.prepare("SELECT translation FROM vocabulary WHERE level IN ('A2','B1','B2','C1') AND translation<>? ORDER BY RANDOM() LIMIT 3").bind(w.translation).all();
-        const options=[w.translation,...(distractors.results||[]).map(x=>x.translation)].filter((x,i,a)=>a.indexOf(x)===i).sort(()=>Math.random()-.5);
-        questions.push({position:questions.length+1,level,prompt:"Выбери перевод слова: "+w.word,options,expected:w.translation,vocabulary_id:w.id});
+    const questions=[];
+    for(const level of COURSE_LEVELS){
+      const vocabularyRows=await env.DB.prepare(
+        "SELECT id,word,translation FROM vocabulary WHERE level=? AND COALESCE(source,'') NOT LIKE 'Повторение%' ORDER BY RANDOM() LIMIT 3"
+      ).bind(level).all();
+      for(const word of vocabularyRows.results||[]){
+        const distractors=await env.DB.prepare(
+          "SELECT translation FROM vocabulary WHERE level=? AND translation<>? ORDER BY RANDOM() LIMIT 20"
+        ).bind(level,word.translation).all();
+        let options=buildChoiceOptions(word.translation,(distractors.results||[]).map(row=>row.translation),4);
+        if(options.length<3){
+          const extra=await env.DB.prepare(
+            "SELECT translation FROM vocabulary WHERE level<>? AND translation<>? ORDER BY RANDOM() LIMIT 20"
+          ).bind(level,word.translation).all();
+          options=buildChoiceOptions(word.translation,[...(distractors.results||[]).map(row=>row.translation),...(extra.results||[]).map(row=>row.translation)],4);
+        }
+        questions.push({position:questions.length+1,level,kind:"vocabulary",prompt:"Выбери перевод слова: "+word.word,options,expected:word.translation,vocabulary_id:word.id});
+      }
+      const grammarRows=await env.DB.prepare(
+        "SELECT gq.id,gq.prompt,gq.options_json,gq.correct_answer FROM lesson_grammar_questions gq JOIN grammar_topics gt ON gt.id=gq.grammar_topic_id WHERE gt.level=? ORDER BY RANDOM() LIMIT 2"
+      ).bind(level).all();
+      const grammarDistractors=(grammarRows.results||[]).map(row=>row.correct_answer);
+      for(const grammar of grammarRows.results||[]){
+        let existing=[];
+        try{existing=JSON.parse(grammar.options_json||"[]");}catch{}
+        const options=buildChoiceOptions(grammar.correct_answer,[...(Array.isArray(existing)?existing:[]),...grammarDistractors],4);
+        questions.push({position:questions.length+1,level,kind:"grammar",prompt:grammar.prompt,options,expected:grammar.correct_answer,grammar_question_id:grammar.id});
       }
     }
+    if(!questions.length)return json({error:"Пока недостаточно заданий для диагностики уровня."},503);
     const id=crypto.randomUUID();
     await env.DB.prepare("INSERT INTO placement_attempts(id,user_id,questions_json) VALUES(?,?,?)").bind(id,user.id,JSON.stringify(questions)).run();
-    return json({attempt_id:id,questions:questions.map(({expected,vocabulary_id,...q})=>q)});
+    return json({attempt_id:id,questions:questions.map(({expected,vocabulary_id,grammar_question_id,...question})=>question)});
   }
   if(request.method==="POST"&&url.pathname==="/api/placement/complete"){
-    const b=await request.json(),id=String(b.attempt_id||""),attempt=await env.DB.prepare("SELECT * FROM placement_attempts WHERE id=? AND user_id=? AND completed_at IS NULL").bind(id,user.id).first();
+    const body=await request.json(),id=String(body.attempt_id||"");
+    const attempt=await env.DB.prepare("SELECT * FROM placement_attempts WHERE id=? AND user_id=? AND completed_at IS NULL").bind(id,user.id).first();
     if(!attempt)return json({error:"Placement attempt not found"},404);
-    const qs=JSON.parse(attempt.questions_json),answers=Array.isArray(b.answers)?b.answers:[],normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," ");
-    const score=Object.fromEntries(COURSE_LEVELS.map(key=>[key,{correct:0,total:0}]));
-    for(const q of qs){const level=q.level==="Intermediate"?"B1":q.level;if(!score[level])continue;score[level].total++;const a=answers.find(x=>Number(x.position)===q.position);if(a&&normalize(a.answer)===normalize(q.expected))score[level].correct++;}
-    const pass=(key,min)=>score[key].total>0&&score[key].correct>=min;
-    let level="PRE-A1";
-    if(pass("PRE-A1",2))level="A1";
-    if(level==="A1"&&pass("A1",3))level="A2";
-    if(level==="A2"&&pass("A2",3))level="B1";
-    if(level==="B1"&&pass("B1",3))level="B2";
-    if(level==="B2"&&pass("B2",2))level="C1";
-    if(level==="C1"&&pass("C1",2)&&pass("C2",3))level="C2";
+    const questions=JSON.parse(attempt.questions_json),answers=Array.isArray(body.answers)?body.answers:[];
+    const normalize=value=>String(value||"").toLowerCase().trim().replace(/[.,!?;:'"“”]/g,"").replace(/\s+/g," ");
+    const score=Object.fromEntries(COURSE_LEVELS.map(level=>[level,{
+      correct:0,total:0,
+      vocabulary:{correct:0,total:0},
+      grammar:{correct:0,total:0}
+    }]));
+    for(const question of questions){
+      const level=normalizeCourseLevel(question.level);
+      if(!score[level])continue;
+      const dimension=question.kind==="grammar"?"grammar":"vocabulary";
+      score[level][dimension].total++;
+      score[level].total++;
+      const submitted=answers.find(answer=>Number(answer.position)===question.position);
+      if(submitted&&normalize(submitted.answer)===normalize(question.expected)){
+        score[level][dimension].correct++;
+        score[level].correct++;
+      }
+    }
+    const level=inferPlacementLevel(score);
     await env.DB.prepare("UPDATE users SET current_level=?,updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(level,user.id).run();
     await env.DB.prepare("UPDATE placement_attempts SET result_json=?,completed_at=CURRENT_TIMESTAMP WHERE id=?").bind(JSON.stringify({level,score}),id).run();
-    return json({ok:true,level,score,message:"Предварительный уровень определён по словарной диагностике. По мере занятий он будет уточняться."});
+    return json({ok:true,level,score,message:"Предварительный уровень оценён по словарю и грамматике. Чтение, аудирование и устная речь будут уточняться по мере занятий."});
   }
   if (request.method === "GET" && url.pathname === "/api/path") {
     const startOrder=courseLevelIndex(normalizeCourseLevel(user.current_level));
