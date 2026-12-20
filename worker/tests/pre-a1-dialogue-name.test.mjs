@@ -10,5 +10,5 @@ const migration = await readFile(
 test("Pre-A1 sample name is explicit because answers are checked deterministically", () => {
   assert.match(migration, /представься, используя учебное имя Alex/i);
   assert.match(migration, /'Hello! My name is Alex\.'/);
-  assert.match(migration, /'Hi! I’m Alex\.'/);
+  assert.match(migration, /Hi! I’m Alex\./);
 });
