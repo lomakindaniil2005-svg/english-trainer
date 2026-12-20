@@ -52,10 +52,13 @@ function readAssessment(result, level) {
 
   // The model's decision is necessary but not sufficient: the communicative
   // task and intended meaning must both be substantially fulfilled.
+  const minimum = LEVEL_THRESHOLDS[level];
   const correct = value.correct &&
     scores.task_fulfilment >= 70 &&
     scores.meaning >= 70 &&
-    scores.grammar >= 45;
+    scores.grammar >= minimum.grammar &&
+    scores.vocabulary >= minimum.vocabulary &&
+    scores.naturalness >= minimum.naturalness;
   return { correct, scores, feedback };
 }
 
