@@ -236,10 +236,10 @@ export function rankAdaptiveItems(items, targetProbability = 0.78) {
 
 export async function prepareIrtLiteStatements(db, {
   userId, skillKey, isCorrect, claimItemId, claimToken,
-  claimSessionId, claimAttemptVersion
+  claimSessionId, claimAttemptVersion, claimSessionToken
 }) {
   if (!userId || !skillKey) return [];
-  const sessionClaim = Boolean(claimSessionId && Number.isInteger(Number(claimAttemptVersion)));
+  const sessionClaim = Boolean(claimSessionId && claimSessionToken && Number.isInteger(Number(claimAttemptVersion)));
   if (!sessionClaim && (!claimItemId || !claimToken)) return [];
   const [learner, item] = await Promise.all([
     db.prepare("SELECT strength FROM user_skill_state WHERE user_id=? AND skill_key=?").bind(userId, skillKey).first(),
@@ -253,8 +253,8 @@ export async function prepareIrtLiteStatements(db, {
   const difficultyDelta = 0.05 * (probability - observed);
   const nextStrength = logistic(nextTheta);
   const strengthDelta = nextStrength - Number(learner?.strength ?? 0.5);
-  const guard = sessionClaim ? "EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND attempt_version=?)" : "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
-  const guardBindings = sessionClaim ? [claimSessionId, Number(claimAttemptVersion)] : [claimItemId, claimToken];
+  const guard = sessionClaim ? "EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND attempt_version=? AND last_submission_token=?)" : "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+  const guardBindings = sessionClaim ? [claimSessionId, Number(claimAttemptVersion), claimSessionToken] : [claimItemId, claimToken];
   return [
     db.prepare(`
       INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at)
