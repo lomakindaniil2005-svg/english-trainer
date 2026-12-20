@@ -229,12 +229,32 @@ function renderDialogueTurn(){
  $("dialogue-submit").onclick=answerDialogue;$("dialogue-answer").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();answerDialogue();}});
 }
 async function answerDialogue(){
- const s=activeDialogue,input=$("dialogue-answer"),answer=input.value.trim();if(!answer){input.focus();return;}$("dialogue-submit").disabled=true;
- const r=await fetch("/api/dialogue/answer",{method:"POST",headers:s.headers,body:JSON.stringify({session_id:s.id,answer})}),d=await r.json();
- if(!r.ok){$("dialogue-feedback").innerHTML="<p class='feedback bad'>"+escapeHtml(d.error||"Не удалось проверить ответ.")+"</p>";$("dialogue-submit").disabled=false;return;}
- if(!d.correct){$("dialogue-feedback").innerHTML="<div class='feedback bad'>"+escapeHtml(d.feedback)+"</div><div id='dialogue-retry-hint' class='dialogue-hint muted'></div>";const hintHost=$("dialogue-retry-hint");if(d.hint){hintHost.innerHTML="<button type='button' id='dialogue-retry-show-hint' class='answer-button'>Показать подсказку</button>";$("dialogue-retry-show-hint").onclick=()=>{hintHost.textContent="Подсказка: "+d.hint;};}input.value="";$("dialogue-submit").disabled=false;input.focus();return;}
- $("dialogue-feedback").innerHTML="<div class='feedback'>✓ "+escapeHtml(d.feedback)+"</div><button id='dialogue-next' class='answer-button'>"+(d.done?"Завершить разговор":"Следующая реплика")+"</button>";
- $("dialogue-next").onclick=async()=>{if(d.done){await completeDialogue();return;}s.turn=d.next_turn;s.position=d.position+1;$("dialogue-progress").textContent=s.scenario.cefr_level+" · "+s.scenario.title_ru+" · "+s.position+"/"+s.total;$("dialogue-feedback").innerHTML="";renderDialogueTurn();};
+ const s=activeDialogue,input=$("dialogue-answer"),answer=input.value.trim();
+ if(!answer){input.focus();return;}
+ const submit=$("dialogue-submit");submit.disabled=true;
+ try{
+  const r=await fetch("/api/dialogue/answer",{method:"POST",headers:s.headers,body:JSON.stringify({session_id:s.id,answer})});
+  const d=await r.json();
+  if(!r.ok){
+   $("dialogue-feedback").innerHTML="<p class='feedback bad'>"+escapeHtml(d.error||"Не удалось проверить ответ.")+"</p>";
+   return;
+  }
+  const scoreLine=d.assessment
+   ? "<p class='muted'>Задача: "+d.assessment.task_fulfilment+"/100 · Смысл: "+d.assessment.meaning+"/100 · Грамматика: "+d.assessment.grammar+"/100 · Словарь: "+d.assessment.vocabulary+"/100 · Естественность: "+d.assessment.naturalness+"/100</p>"
+   : "";
+  if(!d.correct){
+   $("dialogue-feedback").innerHTML="<div class='feedback bad'>"+escapeHtml(d.feedback)+"</div>"+scoreLine+"<div id='dialogue-retry-hint' class='dialogue-hint muted'></div>";
+   const hintHost=$("dialogue-retry-hint");
+   if(d.hint){hintHost.innerHTML="<button type='button' id='dialogue-retry-show-hint' class='answer-button'>Показать подсказку</button>";$("dialogue-retry-show-hint").onclick=()=>{hintHost.textContent="Подсказка: "+d.hint;};}
+   input.value="";input.focus();return;
+  }
+  $("dialogue-feedback").innerHTML="<div class='feedback'>✓ "+escapeHtml(d.feedback)+"</div>"+scoreLine+"<button id='dialogue-next' class='answer-button'>"+(d.done?"Завершить разговор":"Следующая реплика")+"</button>";
+  $("dialogue-next").onclick=async()=>{if(d.done){await completeDialogue();return;}s.turn=d.next_turn;s.position=d.position+1;$("dialogue-progress").textContent=s.scenario.cefr_level+" · "+s.scenario.title_ru+" · "+s.position+"/"+s.total;$("dialogue-feedback").innerHTML="";renderDialogueTurn();};
+ }catch(error){
+  $("dialogue-feedback").innerHTML="<p class='feedback bad'>Не удалось связаться с проверкой. Ответ не засчитан — проверь соединение и отправь его ещё раз.</p>";
+ }finally{
+  submit.disabled=false;
+ }
 }
 async function completeDialogue(){
  const s=activeDialogue;$("dialogue-turn").textContent="Сохраняем результат…";
