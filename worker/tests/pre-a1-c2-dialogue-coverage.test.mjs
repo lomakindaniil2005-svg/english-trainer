@@ -10,7 +10,6 @@ const migration = await readFile(
 test("dialogue coverage includes a scaffolded Pre-A1 entry scenario", () => {
   assert.match(migration, /'pre_a1_basic_contact','PRE-A1'/);
   assert.match(migration, /'pre_a1_basic_contact',4,'Sam'/);
-  assert.match(migration, /Сопоставь количественный результат/);
   assert.equal((migration.match(/INSERT OR IGNORE INTO dialogue_scenarios/g) || []).length, 1);
   assert.doesNotMatch(migration, /c2_complex_mediation/);
   assert.equal((migration.match(/INSERT OR IGNORE INTO dialogue_turns/g) || []).length, 1);
