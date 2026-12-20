@@ -7,14 +7,12 @@ const migration = await readFile(
   "utf8"
 );
 
-test("dialogue coverage includes the entry and highest CEFR bands", () => {
+test("dialogue coverage includes a scaffolded Pre-A1 entry scenario", () => {
   assert.match(migration, /'pre_a1_basic_contact','PRE-A1'/);
-  assert.match(migration, /'c2_complex_mediation','C2'/);
   assert.match(migration, /'pre_a1_basic_contact',4,'Sam'/);
-  assert.match(migration, /'c2_complex_mediation',4,'Colleague'/);
   assert.match(migration, /Сопоставь количественный результат/);
-  assert.match(migration, /triangulate/);
   assert.equal((migration.match(/INSERT OR IGNORE INTO dialogue_scenarios/g) || []).length, 1);
+  assert.doesNotMatch(migration, /c2_complex_mediation/);
   assert.equal((migration.match(/INSERT OR IGNORE INTO dialogue_turns/g) || []).length, 1);
   assert.doesNotMatch(migration, /UPDATE\s+(users|user_word_progress|user_skill_memory|dialogue_sessions)/i);
 });
