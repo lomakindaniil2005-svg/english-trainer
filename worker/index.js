@@ -451,7 +451,10 @@ async function handleWebhook(request, env) {
   } else if (text.startsWith("/progress")) {
     const row = await env.DB.prepare("SELECT COUNT(*) AS learned FROM user_word_progress WHERE user_id = ? AND status IN ('learned','learning')").bind(user.id).first();
     const xp = await env.DB.prepare("SELECT COALESCE(SUM(xp_delta),0) AS xp FROM user_activity WHERE user_id = ?").bind(user.id).first();
-    await sendMessage(env, message.chat.id, `📚 Выучено слов: ${row?.learned || 0}\n⭐ Опыт: ${xp?.xp || 0}\n🎯 Цель в день: ${user.daily_word_goal}`, appButton);
+    const dailyDate = getUserLocalDate(user, env.DEFAULT_TIMEZONE);
+    await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,?,?,0)").bind(user.id,dailyDate,user.daily_word_goal).run();
+    const daily = await env.DB.prepare("SELECT words_completed,words_target FROM daily_assignments WHERE user_id=? AND assignment_date=?").bind(user.id,dailyDate).first();
+    await sendMessage(env, message.chat.id, `📚 Выучено слов: ${row?.learned || 0}\n⭐ Опыт: ${xp?.xp || 0}\n🎯 Сегодня: ${daily?.words_completed || 0}/${daily?.words_target || user.daily_word_goal} слов`, appButton);
   } else if (text.startsWith("/leaderboard")) {
     const rows = await env.DB.prepare(`SELECT u.display_name, COALESCE(SUM(a.xp_delta),0) AS xp
       FROM users u LEFT JOIN user_activity a ON a.user_id=u.id AND a.created_at >= datetime('now','-7 days')
