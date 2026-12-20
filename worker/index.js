@@ -725,32 +725,35 @@ async function api(request, env) {
     if(!session)return json({error:"Active conversation not found"},404);
     const turn=await env.DB.prepare("SELECT * FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,session.current_turn).first();
     if(!turn)return json({error:"Conversation is already complete"},409);
-
     const level=String(session.cefr_level||"").toUpperCase();
     let ok=false,semanticAssessment=null;
     if(["B1","B2","C1","C2"].includes(level)){
       semanticAssessment=await assessDialogueAnswer(env,{level,turn,answer});
-      if(!semanticAssessment.available){
-        return json({error:"Смысловая проверка временно недоступна. Ответ не потерян — попробуй отправить его ещё раз через минуту.",code:"DIALOGUE_ASSESSMENT_UNAVAILABLE"},503);
-      }
+      if(!semanticAssessment.available)return json({error:"Смысловая проверка временно недоступна. Ответ не потерян — попробуй отправить его ещё раз через минуту.",code:"DIALOGUE_ASSESSMENT_UNAVAILABLE"},503);
       ok=semanticAssessment.correct;
     }else{
       const accepted=[turn.expected_answer,...JSON.parse(turn.accepted_answers_json||"[]")];
       ok=accepted.some(x=>normalizeDialogueAnswer(x)===normalizeDialogueAnswer(answer));
     }
-
-    await env.DB.prepare("INSERT INTO dialogue_attempts(session_id,turn_id,user_answer,is_correct) VALUES(?,?,?,?)").bind(sid,turn.id,answer,ok?1:0).run();
     const skillKey="conversation:"+session.scenario_key;
-    await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) VALUES(?,?,?,?)").bind(user.id,"dialogue:"+sid+":"+turn.id+":"+Date.now(),skillKey,ok?1:0).run();
-    await updateIrtLite(env.DB,{userId:user.id,skillKey,isCorrect:ok});
+    const priorAttemptVersion=Number(session.attempt_version||0),attemptVersion=priorAttemptVersion+1;
+    const nextTurn=ok?session.current_turn+1:session.current_turn;
+    const guard="EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND user_id=? AND status='active' AND attempt_version=? AND current_turn=?)";
+    const guardBindings=[sid,user.id,attemptVersion,nextTurn];
+    const statements=[
+      env.DB.prepare("UPDATE dialogue_sessions SET attempt_version=?,current_turn=?,correct_answers=correct_answers+? WHERE id=? AND user_id=? AND status='active' AND current_turn=? AND attempt_version=?").bind(attemptVersion,nextTurn,ok?1:0,sid,user.id,session.current_turn,priorAttemptVersion),
+      env.DB.prepare("INSERT INTO dialogue_attempts(session_id,turn_id,user_answer,is_correct) SELECT ?,?,?,? WHERE "+guard).bind(sid,turn.id,answer,ok?1:0,...guardBindings),
+      env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) SELECT ?,?,?,? WHERE "+guard).bind(user.id,"dialogue:"+sid+":"+attemptVersion,skillKey,ok?1:0,...guardBindings),
+      ...await prepareIrtLiteStatements(env.DB,{userId:user.id,skillKey,isCorrect:ok,claimSessionId:sid,claimAttemptVersion:attemptVersion})
+    ];
+    const results=await env.DB.batch(statements);
+    if(Number(results?.[0]?.meta?.changes??0)!==1)return json({error:"Ответ уже обрабатывается или вопрос изменился. Обнови диалог."},409);
     if(!ok){
       const retry=buildDialogueRetryResponse(turn,session.current_turn,session.total_turns);
-      if(semanticAssessment)retry.feedback=semanticAssessment.feedback;
-      if(semanticAssessment)retry.assessment=semanticAssessment.scores;
+      if(semanticAssessment){retry.feedback=semanticAssessment.feedback;retry.assessment=semanticAssessment.scores;}
       return json(retry);
     }
-    await env.DB.prepare("UPDATE dialogue_sessions SET current_turn=current_turn+1,correct_answers=correct_answers+1 WHERE id=? AND user_id=? AND current_turn=?").bind(sid,user.id,session.current_turn).run();
-    const next=await env.DB.prepare("SELECT id,turn_number,speaker,bot_message,task_ru,hint FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,session.current_turn+1).first();
+    const next=await env.DB.prepare("SELECT id,turn_number,speaker,bot_message,task_ru,hint FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,nextTurn).first();
     return json({correct:true,feedback:semanticAssessment?.feedback||turn.feedback,assessment:semanticAssessment?.scores||null,position:session.current_turn,total:session.total_turns,done:!next,next_turn:next||null});
   }
   if(request.method==="POST"&&url.pathname==="/api/dialogue/complete"){
