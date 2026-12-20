@@ -67,7 +67,7 @@ test("fails closed when the model throws", async () => {
 test("normalizes repeated whitespace in deterministic dialogue answers", () => {
   assert.equal(
     normalizeDialogueAnswer("  Hello   there,\nmy friend! "),
-    "hello there\nmy friend"
+    "hello there my friend"
   );
   assert.equal(
     normalizeDialogueAnswer("I   am   ready."),
