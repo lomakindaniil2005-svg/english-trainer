@@ -14,7 +14,7 @@ function makeDb() {
     "INSERT INTO dialogue_sessions VALUES('s','u','active',1,0,0,NULL)"
   ].join(";"));
   return {
-    prepare(sql) { return { bind(...values) { return { sql, values }; }, first(...values) { return sqlite.prepare(sql).get(...values) ?? null; } }; },
+    prepare(sql) { return { bind(...values) { return { sql, values, first() { return sqlite.prepare(sql).get(...values) ?? null; } }; } }; },
     async batch(statements) {
       sqlite.exec("BEGIN");
       try { const results=statements.map(x=>({meta:{changes:Number(sqlite.prepare(x.sql).run(...x.values).changes)}})); sqlite.exec("COMMIT"); return results; }
@@ -25,8 +25,8 @@ function makeDb() {
   };
 }
 
-function answerBatch(db, version, answer, correct) {
-  const nextVersion=version+1,nextTurn=correct?2:1,token="token-"+nextVersion;
+function answerBatch(db, version, answer, correct, token="token-"+(version+1)) {
+  const nextVersion=version+1,nextTurn=correct?2:1;
   const guard="EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND user_id='u' AND status='active' AND attempt_version=? AND last_submission_token=? AND current_turn=?)";
   const values=["s",nextVersion,token,nextTurn];
   return [
@@ -39,7 +39,7 @@ function answerBatch(db, version, answer, correct) {
 test("only one stale concurrent dialogue submission can claim a turn", async()=>{
   const db=makeDb();
   try {
-    const [a,b]=await Promise.all([db.batch(answerBatch(db,0,"first",true)),db.batch(answerBatch(db,0,"duplicate",true))]);
+    const [a,b]=await Promise.all([db.batch(answerBatch(db,0,"first",true,"token-first")),db.batch(answerBatch(db,0,"duplicate",true,"token-second"))]);
     assert.equal(a[0].meta.changes+b[0].meta.changes,1);
     assert.equal(db.get("SELECT COUNT(*) n FROM dialogue_attempts").n,1);
     assert.equal(db.get("SELECT COUNT(*) n FROM user_exercise_events").n,1);
