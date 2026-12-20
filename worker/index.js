@@ -744,7 +744,7 @@ async function api(request, env) {
       env.DB.prepare("UPDATE dialogue_sessions SET attempt_version=?,last_submission_token=?,current_turn=?,correct_answers=correct_answers+? WHERE id=? AND user_id=? AND status='active' AND current_turn=? AND attempt_version=?").bind(attemptVersion,submissionToken,nextTurn,ok?1:0,sid,user.id,session.current_turn,priorAttemptVersion),
       env.DB.prepare("INSERT INTO dialogue_attempts(session_id,turn_id,user_answer,is_correct) SELECT ?,?,?,? WHERE "+guard).bind(sid,turn.id,answer,ok?1:0,...guardBindings),
       env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) SELECT ?,?,?,? WHERE "+guard).bind(user.id,"dialogue:"+sid+":"+attemptVersion,skillKey,ok?1:0,...guardBindings),
-      ...await prepareIrtLiteStatements(env.DB,{userId:user.id,skillKey,isCorrect:ok,claimSessionId:sid,claimAttemptVersion:attemptVersion})
+      ...await prepareIrtLiteStatements(env.DB,{userId:user.id,skillKey,isCorrect:ok,claimSessionId:sid,claimAttemptVersion:attemptVersion,claimSessionToken:submissionToken})
     ];
     const results=await env.DB.batch(statements);
     if(Number(results?.[0]?.meta?.changes??0)!==1)return json({error:"Ответ уже обрабатывается или вопрос изменился. Обнови диалог."},409);
