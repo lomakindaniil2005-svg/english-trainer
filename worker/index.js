@@ -294,8 +294,9 @@ async function answerTelegramLesson(env, user, chatId, sessionId, position, answ
   const example = result.example ? "\n\n📝 " + escapeTelegramHtml(result.example) : "";
   const feedback = result.correct
     ? "✅ <b>Верно!</b> " + explanation + example
-    : "❌ <b>Пока неверно.</b> Правильный ответ: <b>" + escapeTelegramHtml(result.expected || "") + "</b>\n" + explanation + example;
-  await finishOrContinueTelegramLesson(env, user, chatId, sessionId, feedback);
+    : "❌ <b>Пока неверно.</b> " + escapeTelegramHtml(result.feedback || "Попробуй ещё раз.");
+  const heartStatus = "\n❤️ Сердец: " + Math.max(0, Math.min(5, Number(result.hearts ?? 5))) + "/5";
+  await finishOrContinueTelegramLesson(env, user, chatId, sessionId, feedback + heartStatus);
 }
 
 async function submitTelegramLessonAnswer(env, user, chatId, sessionId, position, answer) {
@@ -556,6 +557,7 @@ async function api(request, env) {
     await env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,?,?,0)").bind(user.id,dailyDate,user.daily_word_goal).run();
     const daily = await env.DB.prepare("SELECT words_completed,words_target FROM daily_assignments WHERE user_id=? AND assignment_date=?").bind(user.id,dailyDate).first();
     await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
+    await env.DB.prepare("UPDATE user_hearts SET hearts=5,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND hearts=0 AND updated_at<=datetime('now','-24 hours')").bind(user.id).run();
     const hearts=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
     const streak=await env.DB.prepare("SELECT current_streak,longest_streak FROM user_streaks WHERE user_id=?").bind(user.id).first();
     return json({ user, stats: { learned: progress?.learned || 0, xp: xp?.xp || 0, due: due?.due || 0, hearts:hearts?.hearts??5, streak:streak?.current_streak||0 }, daily:{completed:daily?.words_completed||0,target:daily?.words_target||user.daily_word_goal} });
@@ -697,6 +699,7 @@ async function api(request, env) {
       previousSectionCompleted=rows.results?.length>0&&(steps.every(x=>x.completed));
     }
     await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
+    await env.DB.prepare("UPDATE user_hearts SET hearts=5,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND hearts=0 AND updated_at<=datetime('now','-24 hours')").bind(user.id).run();
     const h=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
     const streak=await env.DB.prepare("SELECT current_streak,longest_streak FROM user_streaks WHERE user_id=?").bind(user.id).first();
     const review=await env.DB.prepare("SELECT id FROM lessons WHERE level='Review' AND unit_number=1").first();
@@ -769,7 +772,7 @@ async function api(request, env) {
   if(request.method==="POST"&&url.pathname==="/api/session/start"){
     const b=await request.json(),lid=Number(b.lesson_id),mode=["core","legendary","review","listening","test"].includes(b.mode)?b.mode:"core",lesson=await env.DB.prepare("SELECT id,level,unit_number,title FROM lessons WHERE id=?").bind(lid).first();if(!lesson)return json({error:"Lesson not found"},404);
     await env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) VALUES(?,5)").bind(user.id).run();
-    await env.DB.prepare("UPDATE user_hearts SET hearts=5,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND hearts=0 AND updated_at<datetime('now','-24 hours')").bind(user.id).run();
+    await env.DB.prepare("UPDATE user_hearts SET hearts=5,updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND hearts=0 AND updated_at<=datetime('now','-24 hours')").bind(user.id).run();
     const heart=await env.DB.prepare("SELECT hearts FROM user_hearts WHERE user_id=?").bind(user.id).first();
     // Hearts are a game signal, never a gate: learners can always continue studying.
     const rows=await env.DB.prepare("SELECT v.id,v.word,v.translation,v.example_sentence,v.example_translation,v.part_of_speech,v.level,COALESCE(p.repetitions,0) repetitions,COALESCE(p.correct_streak,0) correct_streak,COALESCE(p.status,'new') progress_status,p.next_review_at,p.last_reviewed_at,CASE WHEN p.next_review_at IS NOT NULL AND p.next_review_at<=datetime('now') THEN 1 ELSE 0 END is_due,COALESCE(us.strength,0.5) skill_strength,COALESCE(sd.difficulty,0) difficulty FROM lesson_words lw JOIN vocabulary v ON v.id=lw.vocabulary_id LEFT JOIN user_word_progress p ON p.vocabulary_id=v.id AND p.user_id=? LEFT JOIN user_skill_state us ON us.user_id=? AND us.skill_key='word:'||v.id LEFT JOIN skill_difficulty sd ON sd.skill_key='word:'||v.id WHERE lw.lesson_id=? ORDER BY is_due DESC,COALESCE(p.repetitions,0),lw.sort_order,v.id").bind(user.id,user.id,lid).all();
@@ -808,7 +811,7 @@ async function api(request, env) {
       const mistake=it.grammar_question_id?JSON.stringify({grammar_question_id:it.grammar_question_id}):JSON.stringify({vocabulary_id:it.vocabulary_id});
       statements.push(env.DB.prepare("UPDATE lesson_sessions SET mistakes_json=json_insert(COALESCE(mistakes_json,'[]'),'$[#]',json(?)) WHERE id=? AND user_id=? AND "+guard).bind(mistake,sid,user.id,it.id,claimToken));
       statements.push(env.DB.prepare("INSERT OR IGNORE INTO user_hearts(user_id,hearts) SELECT ?,5 WHERE "+guard).bind(user.id,it.id,claimToken));
-      statements.push(env.DB.prepare("UPDATE user_hearts SET hearts=MAX(0,hearts-1),updated_at=CURRENT_TIMESTAMP WHERE user_id=? AND "+guard).bind(user.id,it.id,claimToken));
+      statements.push(env.DB.prepare("UPDATE user_hearts SET hearts=MAX(0,hearts-1),updated_at=CASE WHEN hearts=1 THEN CURRENT_TIMESTAMP ELSE updated_at END WHERE user_id=? AND "+guard).bind(user.id,it.id,claimToken));
     }
     let skillKey;
     let translation;
