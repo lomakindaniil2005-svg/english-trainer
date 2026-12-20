@@ -62,3 +62,39 @@ test("fails closed when the model throws", async () => {
   assert.equal(result.available, false);
   assert.equal(result.reason, "model_error");
 });
+
+
+test("applies CEFR-calibrated language thresholds without over-penalizing B1", async () => {
+  const makeEnv = (overrides = {}) => ({ AI: { run: async () => ({ response: {
+    correct: true, ...scores, ...overrides,
+    feedback: "Ответ соответствует коммуникативной задаче."
+  } }) } });
+  const answer = "I think it is useful because it saves time.";
+
+  const b1 = await assessDialogueAnswer(makeEnv({
+    grammar: 48, vocabulary: 42, naturalness: 43
+  }), { level: "B1", turn, answer });
+  assert.equal(b1.correct, true);
+
+  const b2 = await assessDialogueAnswer(makeEnv({
+    grammar: 48, vocabulary: 42, naturalness: 43
+  }), { level: "B2", turn, answer });
+  assert.equal(b2.correct, false);
+  assert.equal(b2.available, true);
+
+  const c1 = await assessDialogueAnswer(makeEnv({
+    grammar: 64, vocabulary: 75, naturalness: 75
+  }), { level: "C1", turn, answer });
+  assert.equal(c1.correct, false);
+});
+
+test("does not accept a high-scoring answer when task fulfilment is insufficient", async () => {
+  const env = { AI: { run: async () => ({ response: {
+    correct: true, ...scores, task_fulfilment: 69,
+    feedback: "Ответ не полностью выполняет задание."
+  } }) } };
+  const result = await assessDialogueAnswer(env, {
+    level: "B1", turn, answer: "Remote work is useful."
+  });
+  assert.equal(result.correct, false);
+});
