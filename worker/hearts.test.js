@@ -24,7 +24,9 @@ test("zero-heart recovery remains a full refill after 24 hours", () => {
 
 test("Telegram feedback does not claim to reveal an answer that the API withholds", () => {
   const telegram = source.slice(source.indexOf("async function answerTelegramLesson"), source.indexOf("async function submitTelegramLessonAnswer"));
-  assert.match(telegram, /Пока неверно\.<\\/b>.*result\.feedback/);
-  assert.doesNotMatch(telegram, /Правильный ответ:/);
-  assert.match(telegram, /Сердец:.*result\.hearts/);
+  assert.ok(telegram.includes("Пока неверно.</b>"));
+  assert.ok(telegram.includes("result.feedback"));
+  assert.ok(!telegram.includes("Правильный ответ:"));
+  assert.ok(telegram.includes("Сердец:"));
+  assert.ok(telegram.includes("result.hearts"));
 });
