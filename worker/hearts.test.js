@@ -21,3 +21,10 @@ test("zero-heart recovery remains a full refill after 24 hours", () => {
   const start = source.slice(source.indexOf('url.pathname==="/api/session/start"'), source.indexOf('url.pathname==="/api/session/answer"'));
   assert.match(start, /hearts=5,updated_at=CURRENT_TIMESTAMP WHERE user_id=\? AND hearts=0 AND updated_at<=datetime\('now','-24 hours'\)/);
 });
+
+test("Telegram feedback does not claim to reveal an answer that the API withholds", () => {
+  const telegram = source.slice(source.indexOf("async function answerTelegramLesson"), source.indexOf("async function submitTelegramLessonAnswer"));
+  assert.match(telegram, /Пока неверно\.<\\/b>.*result\.feedback/);
+  assert.doesNotMatch(telegram, /Правильный ответ:/);
+  assert.match(telegram, /Сердец:.*result\.hearts/);
+});
