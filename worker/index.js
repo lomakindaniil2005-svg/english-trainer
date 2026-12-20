@@ -294,8 +294,9 @@ async function answerTelegramLesson(env, user, chatId, sessionId, position, answ
   const example = result.example ? "\n\n📝 " + escapeTelegramHtml(result.example) : "";
   const feedback = result.correct
     ? "✅ <b>Верно!</b> " + explanation + example
-    : "❌ <b>Пока неверно.</b> Правильный ответ: <b>" + escapeTelegramHtml(result.expected || "") + "</b>\n" + explanation + example;
-  await finishOrContinueTelegramLesson(env, user, chatId, sessionId, feedback);
+    : "❌ <b>Пока неверно.</b> " + escapeTelegramHtml(result.feedback || "Попробуй ещё раз.");
+  const heartStatus = "\\n❤️ Сердец: " + Math.max(0, Math.min(5, Number(result.hearts ?? 5))) + "/5";
+  await finishOrContinueTelegramLesson(env, user, chatId, sessionId, feedback + heartStatus);
 }
 
 async function submitTelegramLessonAnswer(env, user, chatId, sessionId, position, answer) {
