@@ -295,7 +295,7 @@ async function answerTelegramLesson(env, user, chatId, sessionId, position, answ
   const feedback = result.correct
     ? "✅ <b>Верно!</b> " + explanation + example
     : "❌ <b>Пока неверно.</b> " + escapeTelegramHtml(result.feedback || "Попробуй ещё раз.");
-  const heartStatus = "\\n❤️ Сердец: " + Math.max(0, Math.min(5, Number(result.hearts ?? 5))) + "/5";
+  const heartStatus = "\n❤️ Сердец: " + Math.max(0, Math.min(5, Number(result.hearts ?? 5))) + "/5";
   await finishOrContinueTelegramLesson(env, user, chatId, sessionId, feedback + heartStatus);
 }
 
