@@ -14,7 +14,7 @@ function makeDb() {
     "INSERT INTO dialogue_sessions VALUES('s','u','active',1,0,0,NULL)"
   ].join(";"));
   return {
-    prepare(sql) { return { bind(...values) { return { sql, values }; } }; },
+    prepare(sql) { return { bind(...values) { return { sql, values }; }, first(...values) { return sqlite.prepare(sql).get(...values) ?? null; } }; },
     async batch(statements) {
       sqlite.exec("BEGIN");
       try { const results=statements.map(x=>({meta:{changes:Number(sqlite.prepare(x.sql).run(...x.values).changes)}})); sqlite.exec("COMMIT"); return results; }
