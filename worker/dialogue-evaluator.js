@@ -1,3 +1,10 @@
+/** Normalize deterministic accepted answers without changing word boundaries. */
+export function normalizeDialogueAnswer(value) {
+  return String(value ?? "").toLowerCase().trim()
+    .replace(/[.,!?;:'"“”’]/g, "")
+    .replace(/\s+/g, " ");
+}
+
 const SUPPORTED_LEVELS = new Set(["B1", "B2", "C1", "C2"]);
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
