@@ -1,6 +1,7 @@
 import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText, sendLessonAudioSample } from "./voice.js";
 import { awardXp } from "./xp.js";
 import { buildChoiceOptions, buildVocabularyPracticePlan, buildDialogueRetryResponse, buildLessonAnswerResponse } from "./session.js";
+import { assessDialogueAnswer } from "./dialogue-evaluator.js";
 import { rankAdaptiveItems, prepareLearningAttemptStatements, prepareIrtLiteStatements } from "./learning.js";
 import { COURSE_LEVELS, normalizeCourseLevel, courseLevelIndex, inferPlacementLevel } from "./curriculum.js";
 import { STATIC_FILES } from "./static-files.js";
@@ -720,21 +721,38 @@ async function api(request, env) {
   if(request.method==="POST"&&url.pathname==="/api/dialogue/answer"){
     const b=await request.json(),sid=String(b.session_id||""),answer=String(b.answer||"").trim().slice(0,1000);
     if(!answer)return json({error:"Enter your reply first"},400);
-    const session=await env.DB.prepare("SELECT * FROM dialogue_sessions WHERE id=? AND user_id=? AND status='active'").bind(sid,user.id).first();
+    const session=await env.DB.prepare("SELECT ds.*,s.cefr_level FROM dialogue_sessions ds JOIN dialogue_scenarios s ON s.scenario_key=ds.scenario_key WHERE ds.id=? AND ds.user_id=? AND ds.status='active'").bind(sid,user.id).first();
     if(!session)return json({error:"Active conversation not found"},404);
     const turn=await env.DB.prepare("SELECT * FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,session.current_turn).first();
     if(!turn)return json({error:"Conversation is already complete"},409);
-    const normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”’]/g,"").replace(/\s+/g," ");
-    const accepted=[turn.expected_answer,...JSON.parse(turn.accepted_answers_json||"[]")];
-    const ok=accepted.some(x=>normalize(x)===normalize(answer));
+
+    const level=String(session.cefr_level||"").toUpperCase();
+    let ok=false,semanticAssessment=null;
+    if(["B1","B2","C1","C2"].includes(level)){
+      semanticAssessment=await assessDialogueAnswer(env,{level,turn,answer});
+      if(!semanticAssessment.available){
+        return json({error:"Смысловая проверка временно недоступна. Ответ не потерян — попробуй отправить его ещё раз через минуту.",code:"DIALOGUE_ASSESSMENT_UNAVAILABLE"},503);
+      }
+      ok=semanticAssessment.correct;
+    }else{
+      const normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”’]/g,"").replace(/\\s+/g," ");
+      const accepted=[turn.expected_answer,...JSON.parse(turn.accepted_answers_json||"[]")];
+      ok=accepted.some(x=>normalize(x)===normalize(answer));
+    }
+
     await env.DB.prepare("INSERT INTO dialogue_attempts(session_id,turn_id,user_answer,is_correct) VALUES(?,?,?,?)").bind(sid,turn.id,answer,ok?1:0).run();
     const skillKey="conversation:"+session.scenario_key;
     await env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) VALUES(?,?,?,?)").bind(user.id,"dialogue:"+sid+":"+turn.id+":"+Date.now(),skillKey,ok?1:0).run();
     await updateIrtLite(env.DB,{userId:user.id,skillKey,isCorrect:ok});
-    if(!ok)return json(buildDialogueRetryResponse(turn,session.current_turn,session.total_turns));
+    if(!ok){
+      const retry=buildDialogueRetryResponse(turn,session.current_turn,session.total_turns);
+      if(semanticAssessment)retry.feedback=semanticAssessment.feedback;
+      if(semanticAssessment)retry.assessment=semanticAssessment.scores;
+      return json(retry);
+    }
     await env.DB.prepare("UPDATE dialogue_sessions SET current_turn=current_turn+1,correct_answers=correct_answers+1 WHERE id=? AND user_id=? AND current_turn=?").bind(sid,user.id,session.current_turn).run();
     const next=await env.DB.prepare("SELECT id,turn_number,speaker,bot_message,task_ru,hint FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,session.current_turn+1).first();
-    return json({correct:true,feedback:turn.feedback,position:session.current_turn,total:session.total_turns,done:!next,next_turn:next||null});
+    return json({correct:true,feedback:semanticAssessment?.feedback||turn.feedback,assessment:semanticAssessment?.scores||null,position:session.current_turn,total:session.total_turns,done:!next,next_turn:next||null});
   }
   if(request.method==="POST"&&url.pathname==="/api/dialogue/complete"){
     const b=await request.json(),sid=String(b.session_id||""),session=await env.DB.prepare("SELECT * FROM dialogue_sessions WHERE id=? AND user_id=?").bind(sid,user.id).first();
