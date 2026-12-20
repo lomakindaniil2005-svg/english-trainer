@@ -6,7 +6,8 @@ const source = await readFile(new URL("./index.js", import.meta.url), "utf8");
 
 test("heart recovery is visible on bootstrap and course path", () => {
   const bootstrap = source.slice(source.indexOf('url.pathname === "/api/bootstrap"'), source.indexOf('url.pathname === "/api/settings"'));
-  const path = source.slice(source.indexOf('url.pathname==="/api/path"'), source.indexOf('url.pathname==="/api/dialogues"'));
+  const pathStart = source.indexOf('url.pathname === "/api/path"');
+  const path = source.slice(pathStart, source.indexOf('url.pathname === "/api/dialogues"', pathStart));
   const recovery = /UPDATE user_hearts SET hearts=5,updated_at=CURRENT_TIMESTAMP WHERE user_id=\? AND hearts=0 AND updated_at<=datetime\('now','-24 hours'\)/;
   assert.match(bootstrap, recovery);
   assert.match(path, recovery);
