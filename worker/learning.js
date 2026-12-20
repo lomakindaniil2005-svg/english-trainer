@@ -235,9 +235,12 @@ export function rankAdaptiveItems(items, targetProbability = 0.78) {
 
 
 export async function prepareIrtLiteStatements(db, {
-  userId, skillKey, isCorrect, claimItemId, claimToken
+  userId, skillKey, isCorrect, claimItemId, claimToken,
+  claimSessionId, claimAttemptVersion, claimSessionToken
 }) {
-  if (!userId || !skillKey || !claimItemId || !claimToken) return [];
+  if (!userId || !skillKey) return [];
+  const sessionClaim = Boolean(claimSessionId && claimSessionToken && Number.isInteger(Number(claimAttemptVersion)));
+  if (!sessionClaim && (!claimItemId || !claimToken)) return [];
   const [learner, item] = await Promise.all([
     db.prepare("SELECT strength FROM user_skill_state WHERE user_id=? AND skill_key=?").bind(userId, skillKey).first(),
     db.prepare("SELECT difficulty FROM skill_difficulty WHERE skill_key=?").bind(skillKey).first()
@@ -250,7 +253,8 @@ export async function prepareIrtLiteStatements(db, {
   const difficultyDelta = 0.05 * (probability - observed);
   const nextStrength = logistic(nextTheta);
   const strengthDelta = nextStrength - Number(learner?.strength ?? 0.5);
-  const guard = "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+  const guard = sessionClaim ? "EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND attempt_version=? AND last_submission_token=?)" : "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+  const guardBindings = sessionClaim ? [claimSessionId, Number(claimAttemptVersion), claimSessionToken] : [claimItemId, claimToken];
   return [
     db.prepare(`
       INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at)
@@ -260,7 +264,7 @@ export async function prepareIrtLiteStatements(db, {
         attempts=user_skill_state.attempts+1,
         correct=user_skill_state.correct+excluded.correct,
         updated_at=CURRENT_TIMESTAMP
-    `).bind(userId, skillKey, nextStrength, observed, claimItemId, claimToken, strengthDelta),
+    `).bind(userId, skillKey, nextStrength, observed, ...guardBindings, strengthDelta),
     db.prepare(`
       INSERT INTO skill_difficulty(skill_key,difficulty,attempts,correct,updated_at)
       SELECT ?,?,1,?,CURRENT_TIMESTAMP WHERE ${guard}
@@ -269,7 +273,7 @@ export async function prepareIrtLiteStatements(db, {
         attempts=skill_difficulty.attempts+1,
         correct=skill_difficulty.correct+excluded.correct,
         updated_at=CURRENT_TIMESTAMP
-    `).bind(skillKey, difficulty, observed, claimItemId, claimToken, difficultyDelta)
+    `).bind(skillKey, difficulty, observed, ...guardBindings, difficultyDelta)
   ];
 }
 
