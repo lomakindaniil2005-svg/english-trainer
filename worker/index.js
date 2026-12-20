@@ -893,10 +893,16 @@ async function api(request, env) {
     const word = await env.DB.prepare("SELECT id FROM vocabulary WHERE id=?").bind(wordId).first();
     if (!word) return json({ error: "Word not found" }, 404);
     const learnedAt=new Date().toISOString();
+    const dailyDate=getUserLocalDate(user,env.DEFAULT_TIMEZONE);
     const award=await awardXp(env,{
       awardKey:"word-learned:"+user.id+":"+wordId,userId:user.id,activityType:"word_learned",xpDelta:5,
       metadata:{vocabulary_id:wordId},source:"mini_app",createdAt:learnedAt,
-      before:[env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at) VALUES(?,?,'learned',1,1,datetime('now','+1 day'),?) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learned',repetitions=user_word_progress.repetitions+1,correct_streak=user_word_progress.correct_streak+1,next_review_at=datetime('now','+1 day'),last_reviewed_at=? WHERE user_word_progress.status<>'learned'").bind(user.id,wordId,learnedAt,learnedAt)],
+      before:[
+        env.DB.prepare("INSERT INTO user_word_progress(user_id,vocabulary_id,status,repetitions,correct_streak,next_review_at,last_reviewed_at) VALUES(?,?,'learned',1,1,datetime('now','+1 day'),?) ON CONFLICT(user_id,vocabulary_id) DO UPDATE SET status='learned',repetitions=user_word_progress.repetitions+1,correct_streak=user_word_progress.correct_streak+1,next_review_at=datetime('now','+1 day'),last_reviewed_at=? WHERE user_word_progress.status<>'learned'").bind(user.id,wordId,learnedAt,learnedAt),
+        env.DB.prepare("INSERT OR IGNORE INTO daily_assignments(user_id,assignment_date,words_target,words_completed) VALUES(?,?,?,0)").bind(user.id,dailyDate,user.daily_word_goal),
+        env.DB.prepare("INSERT OR IGNORE INTO daily_word_log(user_id,assignment_date,vocabulary_id) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM user_word_progress WHERE user_id=? AND vocabulary_id=? AND status='learned' AND last_reviewed_at=?)").bind(user.id,dailyDate,wordId,user.id,wordId,learnedAt),
+        env.DB.prepare("UPDATE daily_assignments SET words_completed=MIN(words_target,(SELECT COUNT(*) FROM daily_word_log WHERE user_id=? AND assignment_date=?)) WHERE user_id=? AND assignment_date=?").bind(user.id,dailyDate,user.id,dailyDate)
+      ],
       guardSql:"EXISTS (SELECT 1 FROM user_word_progress WHERE user_id=? AND vocabulary_id=? AND status='learned' AND last_reviewed_at=?)",
       guardBindings:[user.id,wordId,learnedAt]
     });
