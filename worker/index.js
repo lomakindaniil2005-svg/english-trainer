@@ -736,12 +736,12 @@ async function api(request, env) {
       ok=accepted.some(x=>normalizeDialogueAnswer(x)===normalizeDialogueAnswer(answer));
     }
     const skillKey="conversation:"+session.scenario_key;
-    const priorAttemptVersion=Number(session.attempt_version||0),attemptVersion=priorAttemptVersion+1;
+    const priorAttemptVersion=Number(session.attempt_version||0),attemptVersion=priorAttemptVersion+1,submissionToken=crypto.randomUUID();
     const nextTurn=ok?session.current_turn+1:session.current_turn;
-    const guard="EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND user_id=? AND status='active' AND attempt_version=? AND current_turn=?)";
-    const guardBindings=[sid,user.id,attemptVersion,nextTurn];
+    const guard="EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND user_id=? AND status='active' AND attempt_version=? AND last_submission_token=? AND current_turn=?)";
+    const guardBindings=[sid,user.id,attemptVersion,submissionToken,nextTurn];
     const statements=[
-      env.DB.prepare("UPDATE dialogue_sessions SET attempt_version=?,current_turn=?,correct_answers=correct_answers+? WHERE id=? AND user_id=? AND status='active' AND current_turn=? AND attempt_version=?").bind(attemptVersion,nextTurn,ok?1:0,sid,user.id,session.current_turn,priorAttemptVersion),
+      env.DB.prepare("UPDATE dialogue_sessions SET attempt_version=?,last_submission_token=?,current_turn=?,correct_answers=correct_answers+? WHERE id=? AND user_id=? AND status='active' AND current_turn=? AND attempt_version=?").bind(attemptVersion,submissionToken,nextTurn,ok?1:0,sid,user.id,session.current_turn,priorAttemptVersion),
       env.DB.prepare("INSERT INTO dialogue_attempts(session_id,turn_id,user_answer,is_correct) SELECT ?,?,?,? WHERE "+guard).bind(sid,turn.id,answer,ok?1:0,...guardBindings),
       env.DB.prepare("INSERT INTO user_exercise_events(user_id,exercise_key,skill_key,is_correct) SELECT ?,?,?,? WHERE "+guard).bind(user.id,"dialogue:"+sid+":"+attemptVersion,skillKey,ok?1:0,...guardBindings),
       ...await prepareIrtLiteStatements(env.DB,{userId:user.id,skillKey,isCorrect:ok,claimSessionId:sid,claimAttemptVersion:attemptVersion})
