@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assessDialogueAnswer } from "../dialogue-evaluator.js";
+import { assessDialogueAnswer, normalizeDialogueAnswer } from "../dialogue-evaluator.js";
 
 const turn = {
   bot_message: "What do you think about working from home?",
@@ -61,4 +61,20 @@ test("fails closed when the model throws", async () => {
   const result = await assessDialogueAnswer(env, { level: "B1", turn, answer: "A valid answer" });
   assert.equal(result.available, false);
   assert.equal(result.reason, "model_error");
+});
+
+
+test("normalizes repeated whitespace in deterministic dialogue answers", () => {
+  assert.equal(
+    normalizeDialogueAnswer("  Hello   there,\nmy friend! "),
+    "hello there\nmy friend"
+  );
+  assert.equal(
+    normalizeDialogueAnswer("I   am   ready."),
+    normalizeDialogueAnswer("I am ready")
+  );
+});
+
+test("does not collapse meaningful word boundaries into a different answer", () => {
+  assert.notEqual(normalizeDialogueAnswer("a man"), normalizeDialogueAnswer("aman"));
 });
