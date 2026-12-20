@@ -253,7 +253,8 @@ export async function prepareIrtLiteStatements(db, {
   const difficultyDelta = 0.05 * (probability - observed);
   const nextStrength = logistic(nextTheta);
   const strengthDelta = nextStrength - Number(learner?.strength ?? 0.5);
-  const guard = "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+  const guard = sessionClaim ? "EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND attempt_version=?)" : "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
+  const guardBindings = sessionClaim ? [claimSessionId, Number(claimAttemptVersion)] : [claimItemId, claimToken];
   return [
     db.prepare(`
       INSERT INTO user_skill_state(user_id,skill_key,strength,attempts,correct,updated_at)
