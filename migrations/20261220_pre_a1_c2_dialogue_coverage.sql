@@ -1,11 +1,8 @@
--- Complete dialogue practice coverage at both ends of the CEFR course.
+-- Add a scaffolded first-contact dialogue for Pre-A1 learners.
 -- Content-only seed: no learner records or existing scenarios are modified.
 INSERT OR IGNORE INTO dialogue_scenarios
   (scenario_key,cefr_level,title,title_ru,description,goal,sort_order,active)
 VALUES
-  ('pre_a1_basic_contact','PRE-A1','A first hello','Первое знакомство',
-   'Поздоровайся, назови имя, ответь на простой вопрос и попрощайся.',
-   'Обменяться несколькими базовыми репликами с опорой на короткие формулы.',0,1),
   ('pre_a1_basic_contact','PRE-A1','A first hello','Первое знакомство',
    'Поздоровайся, назови имя, ответь на простой вопрос и попрощайся.',
    'Обменяться несколькими базовыми репликами с опорой на короткие формулы.',0,1);
