@@ -1,7 +1,7 @@
 import { startVoiceSession, processVoiceReply, transcribeWithCloudflare, compareSpeechText, sendLessonAudioSample } from "./voice.js";
 import { awardXp } from "./xp.js";
 import { buildChoiceOptions, buildVocabularyPracticePlan, buildDialogueRetryResponse, buildLessonAnswerResponse } from "./session.js";
-import { assessDialogueAnswer } from "./dialogue-evaluator.js";
+import { assessDialogueAnswer, normalizeDialogueAnswer } from "./dialogue-evaluator.js";
 import { rankAdaptiveItems, prepareLearningAttemptStatements, prepareIrtLiteStatements } from "./learning.js";
 import { COURSE_LEVELS, normalizeCourseLevel, courseLevelIndex, inferPlacementLevel } from "./curriculum.js";
 import { STATIC_FILES } from "./static-files.js";
@@ -735,9 +735,8 @@ async function api(request, env) {
       }
       ok=semanticAssessment.correct;
     }else{
-      const normalize=x=>String(x||"").toLowerCase().trim().replace(/[.,!?;:'"“”’]/g,"").replace(/\\s+/g," ");
       const accepted=[turn.expected_answer,...JSON.parse(turn.accepted_answers_json||"[]")];
-      ok=accepted.some(x=>normalize(x)===normalize(answer));
+      ok=accepted.some(x=>normalizeDialogueAnswer(x)===normalizeDialogueAnswer(answer));
     }
 
     await env.DB.prepare("INSERT INTO dialogue_attempts(session_id,turn_id,user_answer,is_correct) VALUES(?,?,?,?)").bind(sid,turn.id,answer,ok?1:0).run();
