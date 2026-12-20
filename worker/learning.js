@@ -172,8 +172,7 @@ export async function prepareLearningAttemptStatements(db, {
   // pre-batch read, but the factor is applied to the value present at commit.
   const priorHalfLife = clamp(Number(prior?.half_life_hours || 24), MIN_HALF_LIFE_HOURS, MAX_HALF_LIFE_HOURS);
   const halfLifeFactor = nextHalfLife / priorHalfLife;
-  const guard = sessionClaim ? "EXISTS (SELECT 1 FROM dialogue_sessions WHERE id=? AND attempt_version=?)" : "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
-  const guardBindings = sessionClaim ? [claimSessionId, Number(claimAttemptVersion)] : [claimItemId, claimToken];
+  const guard = "EXISTS (SELECT 1 FROM lesson_session_items WHERE id=? AND submission_token=?)";
   const statements = [];
   const wordMatch = /^word:(\d+)$/.exec(skillKey);
   if (wordMatch) {
