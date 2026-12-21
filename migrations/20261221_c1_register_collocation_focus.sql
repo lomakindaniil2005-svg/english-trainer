@@ -5,7 +5,7 @@ SET title='Регистровая точность и устойчивые ко�
     examples_json='[{"en":"The committee rejected the proposal after reviewing the evidence.","ru":"Комитет отклонил предложение после рассмотрения доказательств.","note":"Rejected the proposal — нейтральная формальная коллокация."},{"en":"The report provides a comprehensive overview of the findings.","ru":"В отчёте представлен всесторонний обзор результатов.","note":"Provide an overview — естественное формальное сочетание."}]'
 WHERE topic_key='c1_register_collocation_stance'
   AND level='C1'
-  AND title='Register and collocation and calibrated stance';
+  AND title='Register, collocation and hedging';
 
 UPDATE lesson_theory
 SET learning_goal='Choose natural collocations and an appropriate level of formality in academic and professional communication.',
