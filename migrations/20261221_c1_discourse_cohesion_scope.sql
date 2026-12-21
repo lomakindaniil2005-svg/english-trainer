@@ -1,0 +1,8 @@
+-- Keep C1.10 focused on discourse cohesion and result/contrast relations; concession is covered in C1.11.
+UPDATE grammar_topics
+SET title='Advanced discourse cohesion and logical transitions',
+    explanation='Связность создаётся точными отношениями между идеями и ясными отсылками внутри текста. Nevertheless маркирует контраст с предыдущим тезисом; hence вводит вывод; thereby связывает действие с его результатом; conversely показывает обратную перспективу. Reference words помогают связывать предложения без механического повтора существительных. Уступительные конструкции notwithstanding, albeit и insofar as изучаются отдельно.',
+    examples_json='[{"en":"The sample was small; nevertheless, the pattern was consistent.","ru":"Выборка была небольшой; тем не менее закономерность сохранялась.","note":"Nevertheless signals contrast with the preceding point."},{"en":"The policy reduced costs, thereby improving access.","ru":"Политика сократила расходы и тем самым повысила доступность.","note":"Thereby links an action to its result."},{"en":"The first approach is expensive. The latter is more scalable; hence, it may suit larger teams.","ru":"Первый подход дорогой. Второй легче масштабировать, поэтому он может подойти большим командам.","note":"The latter refers back to the second item; hence introduces a conclusion."},{"en":"Urban areas gained access to the service; conversely, rural communities remained underserved.","ru":"Городские районы получили доступ к услуге; напротив, сельские сообщества по-прежнему испытывали нехватку обслуживания.","note":"Conversely marks a contrasting perspective."}]'
+WHERE topic_key='c1_discourse_cohesion'
+  AND level='C1'
+  AND title='Продвинутые средства связности и логические переходы';
