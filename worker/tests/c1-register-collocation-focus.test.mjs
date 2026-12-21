@@ -19,7 +19,7 @@ test("C1.12 teaches register and collocation instead of repeating C1.9 hedging",
   assert.match(migration, /В академическом тексте уместны reject a proposal/);
   assert.match(migration, /formal research report/);
   assert.match(migration, /correct_answer='rejected'/);
-  assert.match(migration, /give the proposal the thumbs-down/);
+  assert.match(migration, /gave the proposal the thumbs-down/);
   assert.match(migration, /WHERE id=63\s+AND lesson_id=/);
   assert.match(migration, /AND prompt='Choose the most natural collocation\.'/);
 
