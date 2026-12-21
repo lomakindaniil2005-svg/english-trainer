@@ -13,6 +13,7 @@ test("C1.12 teaches register and collocation instead of repeating C1.9 hedging",
   assert.equal((migration.match(/UPDATE lesson_grammar_questions/g) || []).length, 1);
 
   assert.match(migration, /topic_key='c1_register_collocation_stance'/);
+  assert.match(migration, /AND title='Register, collocation and hedging'/);
   assert.match(migration, /Выбирай сочетания, которые естественно звучат/);
   assert.match(migration, /C1\.12 Register, collocation and calibrated stance/);
   assert.match(migration, /В академическом тексте уместны reject a proposal/);
