@@ -19,7 +19,7 @@ WHERE lesson_id=(SELECT id FROM lessons WHERE level='C1' AND unit_number=12)
 
 UPDATE lesson_grammar_questions
 SET prompt='In a formal research report, choose the most appropriate verb: The committee ___ the proposal after reviewing the evidence.',
-    options_json='["rejected","gave the proposal the thumbs-down on","chucked out"]',
+    options_json='["rejected","gave the proposal the thumbs-down","chucked out"]',
     correct_answer='rejected',
     explanation='Reject a proposal — естественная нейтральная коллокация для академического и профессионального текста. Остальные варианты разговорные и не подходят для формального отчёта.'
 WHERE id=63
