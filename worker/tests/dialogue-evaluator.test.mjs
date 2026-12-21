@@ -78,3 +78,45 @@ test("normalizes repeated whitespace in deterministic dialogue answers", () => {
 test("does not collapse meaningful word boundaries into a different answer", () => {
   assert.notEqual(normalizeDialogueAnswer("a man"), normalizeDialogueAnswer("aman"));
 });
+
+
+test("applies CEFR-calibrated language-control thresholds", async () => {
+  const makeEnv = (overrides = {}) => ({ AI: { run: async () => ({ response: {
+    correct: true, ...scores, ...overrides,
+    feedback: "Ответ соответствует коммуникативной задаче."
+  } }) } });
+  const answer = "I think it is useful because it saves time.";
+
+  const b1 = await assessDialogueAnswer(makeEnv({
+    grammar: 48, vocabulary: 42, naturalness: 43
+  }), { level: "B1", turn, answer });
+  assert.equal(b1.correct, true);
+
+  const b2 = await assessDialogueAnswer(makeEnv({
+    grammar: 48, vocabulary: 42, naturalness: 43
+  }), { level: "B2", turn, answer });
+  assert.equal(b2.available, true);
+  assert.equal(b2.correct, false);
+
+  const c1 = await assessDialogueAnswer(makeEnv({
+    grammar: 64, vocabulary: 75, naturalness: 75
+  }), { level: "C1", turn, answer });
+  assert.equal(c1.correct, false);
+});
+
+test("requires complete task fulfilment even when language scores are high", async () => {
+  const env = { AI: { run: async () => ({ response: {
+    correct: true, ...scores, task_fulfilment: 69,
+    feedback: "Ответ не полностью выполняет задание."
+  } }) } };
+  const result = await assessDialogueAnswer(env, {
+    level: "B1", turn, answer: "Remote work is useful."
+  });
+  assert.equal(result.available, true);
+  assert.equal(result.correct, false);
+});
+
+test("preserves deterministic answer normalization while using semantic CEFR thresholds", () => {
+  assert.equal(normalizeDialogueAnswer("  Hello   there! "), "hello there");
+  assert.notEqual(normalizeDialogueAnswer("a man"), normalizeDialogueAnswer("aman"));
+});
