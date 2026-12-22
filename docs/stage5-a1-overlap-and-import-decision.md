@@ -43,3 +43,8 @@ The current path already exposes core, review, listening, dialogue, test and leg
 ## Safety boundary
 
 No D1 migration has been applied, no learner progress has been changed, and no Worker deployment has been made by this work.
+## Validation run on the supplied artifact
+
+A direct JSON inspection confirmed 3 units, 96 lexical entries, 54 lessons and 731 exercises. Lesson, lexical and exercise IDs are unique. All 731 exercises are marked structural_validated. For the six closed-choice types checked (choose_ru, choose_en, choose_form, choose_sentence, choose_answer and true_false), option counts and answer membership are consistent: four options for single-choice and two for true/false. Free-speaking and template-writing tasks have null single-answer keys, as expected.
+
+The supplied Python unit suite was attempted from the uploaded bundle, but it cannot start because the archive does not include its required open-data files: data/open/cefrj-vocabulary-profile-1.5.csv (and the builder also expects the Octanove CSV). This is a packaging/dependency gap, not a passing test result. The full 31-test claim remains unverified until the exact licensed source datasets or a documented fixture strategy are available.
