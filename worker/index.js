@@ -757,7 +757,7 @@ async function api(request, env) {
     if(Number(results?.[0]?.meta?.changes??0)!==1)return json({error:"Ответ уже обрабатывается или вопрос изменился. Обнови диалог."},409);
     if(!ok){
       const retry=buildDialogueRetryResponse(turn,session.current_turn,session.total_turns);
-      if(semanticAssessment){retry.feedback=semanticAssessment.feedback;retry.assessment=semanticAssessment.scores;}
+      if(semanticAssessment)retry.assessment=semanticAssessment.scores;
       return json(retry);
     }
     const next=await env.DB.prepare("SELECT id,turn_number,speaker,bot_message,task_ru,hint FROM dialogue_turns WHERE scenario_key=? AND turn_number=?").bind(session.scenario_key,nextTurn).first();
