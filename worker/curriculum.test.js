@@ -42,3 +42,22 @@ test("C2 requires passing its own band as well as all earlier bands", () => {
   score.C2 = band(3);
   assert.equal(inferPlacementLevel(score), "C2");
 });
+
+test("placement rejects coerced score values instead of treating them as numeric evidence", () => {
+  assert.equal(passesPlacementBand({
+    vocabulary: { correct: true, total: 3 },
+    grammar: { correct: 2, total: 2 }
+  }), false);
+  assert.equal(passesPlacementBand({
+    vocabulary: { correct: "3", total: "3" },
+    grammar: { correct: 2, total: 2 }
+  }), false);
+  assert.equal(passesPlacementBand({
+    vocabulary: { correct: 3, total: 3 },
+    grammar: { correct: false, total: 2 }
+  }), false);
+  assert.equal(passesPlacementBand({
+    vocabulary: { correct: 3, total: 3 },
+    grammar: { correct: 2, total: "2" }
+  }), false);
+});
