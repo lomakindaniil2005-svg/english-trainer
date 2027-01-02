@@ -61,3 +61,26 @@ test("placement rejects coerced score values instead of treating them as numeric
     grammar: { correct: 2, total: "2" }
   }), false);
 });
+
+test("placement rejects explicit null counters while defaulting only omitted counters", () => {
+  assert.equal(passesPlacementBand({
+    vocabulary: { correct: null, total: 3 },
+    grammar: { correct: 2, total: 2 }
+  }), false);
+  assert.equal(passesPlacementBand({
+    vocabulary: { correct: 3, total: null },
+    grammar: { correct: 2, total: 2 }
+  }), false);
+  assert.equal(passesPlacementBand({
+    vocabulary: { correct: 3, total: 3 },
+    grammar: { correct: null, total: 2 }
+  }), false);
+  assert.equal(passesPlacementBand({
+    vocabulary: { correct: 3, total: 3 },
+    grammar: { correct: 2, total: null }
+  }), false);
+  assert.equal(passesPlacementBand({
+    vocabulary: { correct: 3, total: 3 },
+    grammar: {}
+  }), true);
+});
