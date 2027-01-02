@@ -26,10 +26,10 @@ function validScoreCounts(correct, total) {
 export function passesPlacementBand(result) {
   const vocabulary = result?.vocabulary || {};
   const grammar = result?.grammar || {};
-  const vocabularyTotal = vocabulary.total ?? 0;
-  const vocabularyCorrect = vocabulary.correct ?? 0;
-  const grammarTotal = grammar.total ?? 0;
-  const grammarCorrect = grammar.correct ?? 0;
+  const vocabularyTotal = vocabulary.total === undefined ? 0 : vocabulary.total;
+  const vocabularyCorrect = vocabulary.correct === undefined ? 0 : vocabulary.correct;
+  const grammarTotal = grammar.total === undefined ? 0 : grammar.total;
+  const grammarCorrect = grammar.correct === undefined ? 0 : grammar.correct;
 
   // Invalid or incomplete evidence must never promote a learner to a higher band.
   if (!validScoreCounts(vocabularyCorrect, vocabularyTotal)) return false;
