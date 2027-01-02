@@ -14,22 +14,22 @@ export function courseLevelIndex(level) {
  * when at least two grammar items exist; one isolated item is advisory only.
  */
 function validScoreCounts(correct, total) {
-  const parsedTotal = Number(total || 0);
-  const parsedCorrect = Number(correct || 0);
-  return Number.isSafeInteger(parsedTotal) &&
-    Number.isSafeInteger(parsedCorrect) &&
-    parsedTotal >= 0 &&
-    parsedCorrect >= 0 &&
-    parsedCorrect <= parsedTotal;
+  return typeof total === "number" &&
+    typeof correct === "number" &&
+    Number.isSafeInteger(total) &&
+    Number.isSafeInteger(correct) &&
+    total >= 0 &&
+    correct >= 0 &&
+    correct <= total;
 }
 
 export function passesPlacementBand(result) {
   const vocabulary = result?.vocabulary || {};
   const grammar = result?.grammar || {};
-  const vocabularyTotal = Number(vocabulary.total || 0);
-  const vocabularyCorrect = Number(vocabulary.correct || 0);
-  const grammarTotal = Number(grammar.total || 0);
-  const grammarCorrect = Number(grammar.correct || 0);
+  const vocabularyTotal = vocabulary.total ?? 0;
+  const vocabularyCorrect = vocabulary.correct ?? 0;
+  const grammarTotal = grammar.total ?? 0;
+  const grammarCorrect = grammar.correct ?? 0;
 
   // Invalid or incomplete evidence must never promote a learner to a higher band.
   if (!validScoreCounts(vocabularyCorrect, vocabularyTotal)) return false;
